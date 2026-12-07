@@ -1,0 +1,12 @@
+{# Received-date range, shared by the tracker and IOC filter bars. Whole UTC
+   days, both ends inclusive — core.services.received_range. #}
+<span class="date-range" title="Received between these dates (UTC, inclusive)">
+  <label>Received
+    <input type="date" name="received_from" aria-label="Received from"
+           value="{{ filters.received_from.isoformat() if filters.received_from else '' }}">
+  </label>
+  <label>to
+    <input type="date" name="received_to" aria-label="Received to"
+           value="{{ filters.received_to.isoformat() if filters.received_to else '' }}">
+  </label>
+</span>

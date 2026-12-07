@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import io
 import uuid
+from datetime import date
 from enum import Enum
 from pathlib import Path
 
@@ -225,6 +226,8 @@ def _parse_filters(request: Request) -> svc.IocFilters:
         ioc_type=_enum_list(q, "ioc_type", IocType),
         status=_enum_list(q, "status", IocRemediationStatus),
         q=q.get("q", "").strip() or None,
+        received_from=_date_param(q, "received_from"),
+        received_to=_date_param(q, "received_to"),
     )
 
 
@@ -238,6 +241,17 @@ def _enum_list[E: Enum](q: QueryParams, key: str, enum_cls: type[E]) -> list[E]:
         except ValueError:
             continue
     return out
+
+
+def _date_param(q: QueryParams, key: str) -> date | None:
+    """`YYYY-MM-DD` from an `<input type="date">`; anything else is ignored."""
+    raw = q.get(key)
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        return None
 
 
 def _int_param(request: Request, key: str, *, default: int) -> int:

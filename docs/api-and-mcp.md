@@ -52,7 +52,7 @@ Tokens are scoped; each endpoint declares the scope it needs.
 
 | Method | Path | Scope | Notes |
 |---|---|---|---|
-| `GET` | `/advisories` | `advisories:read` | Filters: `status`, `type`, `source_id`, `severity`, `assignee_id`, `received_after/before`, `q` (full-text), `has_cve`, `cve_id` |
+| `GET` | `/advisories` | `advisories:read` | Filters: `status`, `type`, `source_id`, `severity`, `assignee_id`, `received_from`/`received_to` (inclusive UTC dates), `has_iocs`, `q` (full-text), `has_cve`, `cve_id` |
 | `GET` | `/advisories/{id}` | `advisories:read` | Full detail incl. CVEs, IOCs, products, attachments |
 | `PATCH` | `/advisories/{id}` | `advisories:write` | Assignee, type override, severity override only. **Status is not settable here.** |
 | `POST` | `/advisories/{id}/status` | `advisories:write` | The only way to change status |
@@ -183,8 +183,12 @@ adapter shape as everything else.
 - **Filters implemented**: `status`, `type`, `severity`, `source_id`,
   `assignee_id`, `q`, `open_only`, `unacknowledged_only` — the same set
   `core.services.advisories.AdvisoryFilters` already supports for the web
-  tracker. **Not yet implemented**: `has_cve`, `cve_id`,
-  `received_after`/`received_before`. Adding them means extending
+  tracker — plus, since 2026-12-07, `has_iocs` (`true`/`false`) and
+  `received_from`/`received_to` (`YYYY-MM-DD`, whole UTC days, both ends
+  inclusive; replaces the design's `received_after`/`received_before`).
+  A malformed date returns 422. See architecture.md §3.3.5.
+  Example: `GET /api/v1/advisories?has_iocs=true&received_from=2026-08-01&received_to=2026-08-31`.
+  **Not yet implemented**: `has_cve`, `cve_id`. Adding them means extending
   `AdvisoryFilters` itself (shared by both the web UI and the API), not a
   router-only change — a deliberate, tracked deferral, not an oversight.
 - **`GET /advisories/{id}/attachments/{aid}/download`** exists exactly as

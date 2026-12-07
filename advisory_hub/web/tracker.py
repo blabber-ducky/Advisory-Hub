@@ -7,6 +7,7 @@ parses query parameters, calls the service, and picks a template.
 from __future__ import annotations
 
 import uuid
+from datetime import date
 from enum import Enum
 from pathlib import Path
 from urllib.parse import urlencode
@@ -743,6 +744,9 @@ def _parse_filters(request: Request) -> svc.AdvisoryFilters:
         q=q.get("q", "").strip() or None,
         unacknowledged_only=q.get("unacknowledged_only") == "1",
         open_only=q.get("open_only") == "1",
+        has_iocs={"yes": True, "no": False}.get(q.get("has_iocs", "")),
+        received_from=_date_param(q, "received_from"),
+        received_to=_date_param(q, "received_to"),
     )
     return filters
 
@@ -758,6 +762,17 @@ def _enum_list[E: Enum](q: QueryParams, key: str, enum_cls: type[E]) -> list[E]:
         except ValueError:
             continue
     return out
+
+
+def _date_param(q: QueryParams, key: str) -> date | None:
+    """`YYYY-MM-DD` from an `<input type="date">`; anything else is ignored."""
+    raw = q.get(key)
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        return None
 
 
 def _uuid_param(q: QueryParams, key: str) -> uuid.UUID | None:

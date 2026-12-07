@@ -70,6 +70,14 @@
     {% endfor %}
   </select>
 
+  <select name="has_iocs" title="Whether the advisory carries any IOCs">
+    <option value="">With or without IOCs</option>
+    <option value="yes" {{ 'selected' if filters.has_iocs is true else '' }}>Has IOCs</option>
+    <option value="no" {{ 'selected' if filters.has_iocs is false else '' }}>No IOCs</option>
+  </select>
+
+  {% include "_received_range.html" %}
+
   {# Re-submits the whole filter form on change, so sorting and filtering
      always travel together as one query rather than two round trips. #}
   <select name="sort" title="Sort order" onchange="this.form.requestSubmit()">

@@ -5,16 +5,17 @@ role/scope checks) lives in `core/` and raises a typed exception on failure;
 `api/problems.py` turns those into RFC 9457 responses, so routes below don't
 need try/except.
 
-Deliberately not carried over from the design doc for this pass: `has_cve`,
-`cve_id`, and `received_after`/`received_before` filters, and `GET
-/advisories/{id}/attachments/raw` for the original email. `AdvisoryFilters`
-doesn't support them yet — same filter set as the web tracker. Extending it
-is a small, separate follow-up, not bundled into this phase.
+Not yet carried over from the design doc: `has_cve` and `cve_id` filters,
+and `GET /advisories/{id}/attachments/raw` for the original email. The
+filter set is `AdvisoryFilters`, the same one the web tracker uses (the
+design's `received_after`/`received_before` landed as inclusive
+`received_from`/`received_to` dates, plus `has_iocs`).
 """
 
 from __future__ import annotations
 
 import uuid
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -52,6 +53,11 @@ def _filters_from_query(
     q: str | None = Query(None, description="Full-text search"),
     open_only: bool = Query(False),
     unacknowledged_only: bool = Query(False),
+    has_iocs: bool | None = Query(
+        None, description="true: only advisories with IOCs; false: only those without"
+    ),
+    received_from: date | None = Query(None, description="Inclusive, UTC calendar day"),
+    received_to: date | None = Query(None, description="Inclusive, UTC calendar day"),
 ) -> svc.AdvisoryFilters:
     return svc.AdvisoryFilters(
         status=status_ or [],
@@ -62,6 +68,9 @@ def _filters_from_query(
         q=q,
         open_only=open_only,
         unacknowledged_only=unacknowledged_only,
+        has_iocs=has_iocs,
+        received_from=received_from,
+        received_to=received_to,
     )
 
 

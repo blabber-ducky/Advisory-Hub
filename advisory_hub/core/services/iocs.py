@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
+from datetime import date
 
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session as DbSession
@@ -22,6 +23,7 @@ from ..models.advisory import Advisory, AdvisoryIoc
 from ..models.enums import ADVISORY_STATUS_TO_IOC_STATUS, IocRemediationStatus, IocType
 from .audit import Actor
 from .audit import record as audit_record
+from .received_range import received_between
 
 __all__ = [
     "IocFilters",
@@ -52,6 +54,21 @@ class IocFilters:
     status: list[IocRemediationStatus] = field(default_factory=list)
     advisory_id: uuid.UUID | None = None
     q: str | None = None
+    # When the parent advisory was received — inclusive UTC calendar days.
+    received_from: date | None = None
+    received_to: date | None = None
+
+    def is_empty(self) -> bool:
+        return not any(
+            (
+                self.ioc_type,
+                self.status,
+                self.advisory_id,
+                self.q,
+                self.received_from,
+                self.received_to,
+            )
+        )
 
 
 @dataclass(slots=True)
@@ -83,6 +100,13 @@ def _apply_filters(
         stmt = stmt.where(AdvisoryIoc.advisory_id == filters.advisory_id)
     if filters.q:
         stmt = stmt.where(AdvisoryIoc.defanged_value.ilike(f"%{filters.q}%"))
+    if filters.received_from or filters.received_to:
+        # A subquery rather than a join, so the count query (which has no
+        # join to Advisory) filters the same way as the page query.
+        in_range = select(Advisory.id).where(
+            received_between(Advisory.received_at, filters.received_from, filters.received_to)
+        )
+        stmt = stmt.where(AdvisoryIoc.advisory_id.in_(in_range))
     return stmt
 
 

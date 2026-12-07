@@ -10,7 +10,7 @@ from __future__ import annotations
 import base64
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import Select, Subquery, and_, func, or_, select
 from sqlalchemy.orm import InstrumentedAttribute, selectinload
@@ -38,6 +38,7 @@ from ..models.enums import (
     SourceMethod,
 )
 from .audit import Actor, record
+from .received_range import received_between
 
 
 class _Unset:
@@ -120,6 +121,12 @@ class AdvisoryFilters:
     q: str | None = None
     unacknowledged_only: bool = False
     open_only: bool = False
+    # True: only advisories carrying at least one IOC; False: only those with
+    # none; None: either.
+    has_iocs: bool | None = None
+    # Inclusive UTC calendar days — see `received_range`.
+    received_from: date | None = None
+    received_to: date | None = None
 
     def is_empty(self) -> bool:
         return not any(
@@ -132,6 +139,9 @@ class AdvisoryFilters:
                 self.q,
                 self.unacknowledged_only,
                 self.open_only,
+                self.has_iocs is not None,
+                self.received_from,
+                self.received_to,
             )
         )
 
@@ -173,6 +183,14 @@ def _apply_filters(
         stmt = stmt.where(Advisory.acknowledged_at.is_(None))
     if filters.open_only:
         stmt = stmt.where(Advisory.status.in_(OPEN_STATUSES))
+    if filters.has_iocs is not None:
+        # EXISTS, not a join: an advisory with many IOCs must stay one row.
+        any_ioc = select(AdvisoryIoc.id).where(AdvisoryIoc.advisory_id == Advisory.id).exists()
+        stmt = stmt.where(any_ioc if filters.has_iocs else ~any_ioc)
+    if filters.received_from or filters.received_to:
+        stmt = stmt.where(
+            received_between(Advisory.received_at, filters.received_from, filters.received_to)
+        )
     if filters.q:
         # plainto_tsquery tolerates arbitrary user input without raising on
         # stray operators the way websearch/tsquery syntax can.

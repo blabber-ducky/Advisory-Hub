@@ -111,7 +111,8 @@ swaps. No Node build step, one deployable, one language.
   whose tooltip still names every kind. A sort picker in the filter bar
   offers, alongside date and severity, **Most/Fewest IOC types** and
   **Most/Fewest IOCs**; the two rank differently on purpose — see the table
-  in §3.3.1. A "Scan inbox now" button
+  in §3.3.1. The filter bar also has **Has IOCs / No IOCs** and a
+  **received-date range** (§3.3.5). A "Scan inbox now" button
   (ANALYST+, `POST /inbox/scan`) runs `ingest.pipeline.process_inbox()`
   immediately rather than waiting for the worker's background poller's next
   sweep — the same function the poller and `advisory-hub watch` call, safe
@@ -180,6 +181,8 @@ swaps. No Node build step, one deployable, one language.
   table (bulk VT results land asynchronously), and a CSV export
   (`/iocs/export`, honours the tab's current filters) that includes each
   indicator's cached VirusTotal result alongside its defanged value.
+  Filters: type, remediation status, value search, and the parent
+  advisory's received-date range (§3.3.5).
 - **Admin layout** (2026-10-06): four collapsible groups — **People & access**
   (Users, Microsoft sign-in), **Email intake** (Sources, Mailbox sync),
   **Ticketing** (Ivanti), **Enrichment** (NVD, VirusTotal). Each summary shows
@@ -407,6 +410,27 @@ further-along one.
 built by re-ingesting all 135 emails. Importing the export reproduced
 status, acknowledgement channel and acknowledged flag identically for every
 advisory. Importing it again changed nothing.
+
+#### 3.3.5 Filtering by IOC presence and received date
+
+Added 2026-12-07, on request.
+
+| Filter | Where | Query parameter | Meaning |
+|---|---|---|---|
+| IOC presence | Tracker, REST `GET /api/v1/advisories` | web: `has_iocs=yes\|no`; REST: `has_iocs=true\|false` | Advisories with at least one IOC / with none. Unset = either. An `EXISTS` test, so an advisory with 40 IOCs is still one row |
+| Received from / to | Tracker, IOC tab (incl. its CSV export), REST | `received_from`, `received_to` (`YYYY-MM-DD`) | Whole **UTC** days, **both ends inclusive**: `received_to=2026-08-12` includes 23:59 UTC that day. Either end may be left open. On the IOC tab it is the *parent advisory's* received time |
+
+- UTC because every received time in the UI is displayed in UTC; there is
+  no per-user timezone yet. An advisory received at 02:00 Gulf time on the
+  13th is the 12th here.
+- A range entered backwards is swapped, not treated as "matches nothing".
+- On the web, an unparseable value (`has_iocs=maybe`, a malformed date) is
+  ignored, like every other tracker filter. The REST API rejects it with 422.
+- One shared helper, `core.services.received_range`, builds the date clause
+  for both the tracker and the IOC tab so they can't disagree on the
+  boundary.
+- These filters cover the tables only. The dashboard KPI tiles above the
+  tracker still count every advisory.
 
 ### 3.4 `api/` — REST
 

@@ -131,6 +131,27 @@ data/                        # all persistent data, ./data/<volume> (git- and do
 
 Newest first. Update this when work lands.
 
+### 2026-12-07 — Filters: IOC presence, received-date range
+- **On request.** Tracker filter bar: **Has IOCs / No IOCs**
+  (`AdvisoryFilters.has_iocs`, an `EXISTS`, so no duplicate rows) and a
+  **received from / to** date pair. IOC tab: the same date pair, applied
+  to the parent advisory's received time; the CSV export honours it.
+  REST `GET /api/v1/advisories` gained `has_iocs`, `received_from`,
+  `received_to`. architecture.md §3.3.5, api-and-mcp.md.
+- Dates are whole **UTC** days, both ends inclusive (the UI shows received
+  times in UTC); a backwards range is swapped. One helper,
+  `core/services/received_range.py`, builds the date clause for both pages.
+  Dashboard KPI tiles are not filtered.
+- **Verified**: 16 new tests (`tests/test_ioc_and_date_filters.py`:
+  inclusive 00:00/23:59 boundaries, open-ended ranges, swap, has-IOCs with
+  many IOCs per advisory and with the IOC sort, the IOC tab's count query
+  and its Python-side status filter, export, web selection kept, junk
+  values ignored, REST 422). ruff/mypy clean; full suite passes.
+  `test_user_admin.py::test_deactivating_ends_sessions_and_blocks_sign_in`
+  is flaky. That predates this change: `_audit()` has no `ORDER BY`.
+  Ran with dev deps in a `python:3.14` container (the host has no venv
+  support).
+
 ### 2026-10-20 — Ivanti "Requester email": no RecId ever hardcoded
 - Follow-on from the vendor-docs cross-check (below): finding the right
   value for the ticket's Customer shadow link had briefly involved a

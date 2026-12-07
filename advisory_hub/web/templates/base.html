@@ -128,7 +128,7 @@
     .upload-button:focus-within { outline: 2px solid var(--brand); outline-offset: 2px; }
     .upload-button input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
     /* Controls that share a row with a button. */
-    .filter-bar select, .filter-bar input[type=search], .inline-form select,
+    .filter-bar select, .filter-bar input[type=search], .filter-bar input[type=date], .inline-form select,
     .admin-users select, .add-user select, .add-user input, .pw-reset input,
     .status-form select {
       box-sizing: border-box; height: var(--control-h);
@@ -200,11 +200,15 @@
       margin-bottom: 1rem; padding: .6rem .7rem; background: var(--surface);
       border: 1px solid var(--border); border-radius: 10px;
     }
-    .filter-bar select, .filter-bar input[type=search] {
+    .filter-bar select, .filter-bar input[type=search], .filter-bar input[type=date] {
       padding: 0 .55rem; border: 1px solid var(--border); border-radius: 6px;
       background: var(--bg); color: var(--ink); font-size: .85rem;
     }
     .filter-bar input[type=search] { flex: 1; min-width: 10rem; }
+    .filter-bar .date-range { display: inline-flex; gap: .4rem; align-items: center; }
+    .filter-bar .date-range label {
+      display: inline-flex; gap: .3rem; align-items: center; font-size: .82rem; color: var(--muted);
+    }
     .filter-bar .clear-link { font-size: .82rem; color: var(--muted); text-decoration: none; }
     .filter-bar .clear-link:hover { text-decoration: underline; }
 

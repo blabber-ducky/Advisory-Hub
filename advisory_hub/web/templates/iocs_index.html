@@ -30,8 +30,9 @@
     {% endfor %}
   </select>
   <input type="search" name="q" placeholder="Search value&hellip;" value="{{ filters.q or '' }}">
+  {% include "_received_range.html" %}
   <button type="submit">Filter</button>
-  {% if filters.ioc_type or filters.status or filters.q %}
+  {% if not filters.is_empty() %}
   <a class="clear-link" href="/iocs" hx-get="/iocs" hx-target="#iocs-table-region" hx-push-url="true">Clear</a>
   {% endif %}
 </form>
