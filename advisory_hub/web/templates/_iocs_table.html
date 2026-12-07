@@ -12,6 +12,21 @@
 </div>
 {% endif %}
 
+{# Per-group counters (core.services.iocs.group_counts): every filter on
+   the tab except type/group, so each shows what picking it would give. #}
+<div class="stat-grid ioc-groups">
+  {% for group, count in group_counts %}
+  {% set active = filters.ioc_group and filters.ioc_group.key == group.key %}
+  {# A full page load, not htmx: the filter bar (type picker, group chip)
+     has to re-render with the new choice. #}
+  <a class="stat-tile{% if active %} active{% endif %}" href="{{ group_url(group.key) }}"
+     {% if active %}aria-current="true" title="Showing only {{ group.label | lower }} — click to show all"{% else %}title="Show only {{ group.label | lower }}"{% endif %}>
+    <span class="value">{{ count }}</span>
+    <span class="label">{{ group.label }}</span>
+  </a>
+  {% endfor %}
+</div>
+
 <div style="display:flex;justify-content:flex-end;margin-bottom:.6rem">
   <a href="/iocs/export?{{ current_query_string }}" style="font-size:.85rem">
     Export CSV (with VirusTotal results)

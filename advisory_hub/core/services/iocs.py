@@ -13,8 +13,10 @@ both read the same column.
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, field
+from collections import Counter
+from dataclasses import dataclass, field, replace
 from datetime import date
+from typing import Any
 
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session as DbSession
@@ -23,6 +25,7 @@ from ..models.advisory import Advisory, AdvisoryIoc
 from ..models.enums import ADVISORY_STATUS_TO_IOC_STATUS, IocRemediationStatus, IocType
 from .audit import Actor
 from .audit import record as audit_record
+from .ioc_groups import IOC_GROUPS, IocGroup
 from .received_range import received_between
 
 __all__ = [
@@ -30,6 +33,7 @@ __all__ = [
     "IocListResult",
     "IocNotFoundError",
     "effective_status",
+    "group_counts",
     "list_all_iocs",
     "list_iocs",
     "set_remediation_status",
@@ -57,6 +61,8 @@ class IocFilters:
     # When the parent advisory was received — inclusive UTC calendar days.
     received_from: date | None = None
     received_to: date | None = None
+    # Domains, URLs, Hashes or IPs — narrows like `ioc_type`, by group.
+    ioc_group: IocGroup | None = None
 
     def is_empty(self) -> bool:
         return not any(
@@ -67,6 +73,7 @@ class IocFilters:
                 self.q,
                 self.received_from,
                 self.received_to,
+                self.ioc_group,
             )
         )
 
@@ -91,11 +98,11 @@ class IocListResult:
         return self.page > 1
 
 
-def _apply_filters(
-    stmt: Select[tuple[AdvisoryIoc]], filters: IocFilters
-) -> Select[tuple[AdvisoryIoc]]:
+def _apply_filters[S: Select[Any]](stmt: S, filters: IocFilters) -> S:
     if filters.ioc_type:
         stmt = stmt.where(AdvisoryIoc.ioc_type.in_(filters.ioc_type))
+    if filters.ioc_group:
+        stmt = stmt.where(AdvisoryIoc.ioc_type.in_(filters.ioc_group.types))
     if filters.advisory_id:
         stmt = stmt.where(AdvisoryIoc.advisory_id == filters.advisory_id)
     if filters.q:
@@ -184,3 +191,23 @@ def set_remediation_status(
     )
     db.flush()
     return ioc
+
+
+def group_counts(db: DbSession, filters: IocFilters | None = None) -> list[tuple[IocGroup, int]]:
+    """IOCs per group (Domains, URLs, Hashes, IPs) for the IOC tab's
+    counters, in `IOC_GROUPS` order.
+
+    Counts every filter on the tab *except* the type and group ones — the
+    counters are how you pick a group, so they show what each choice would
+    give you rather than collapsing to zero for every group but the
+    selected one.
+    """
+    filters = filters or IocFilters()
+    others = replace(filters, ioc_type=[], ioc_group=None)
+    if others.status:
+        # Effective status is computed in Python — count the matching rows.
+        by_type = Counter(row.ioc_type for row in _matching_rows(db, others))
+    else:
+        base = _apply_filters(select(AdvisoryIoc.ioc_type, func.count()), others)
+        by_type = Counter(dict(db.execute(base.group_by(AdvisoryIoc.ioc_type)).tuples().all()))
+    return [(group, sum(by_type[t] for t in group.types)) for group in IOC_GROUPS]

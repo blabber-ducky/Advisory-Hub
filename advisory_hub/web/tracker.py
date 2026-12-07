@@ -32,6 +32,7 @@ from ..core.services import sources as sources_svc
 from ..core.services import tickets as tickets_svc
 from ..core.services import vt_lookup as vt_svc
 from ..core.services.auth import PermissionDeniedError, Principal
+from ..core.services.ioc_groups import ioc_group
 from ..core.storage.blobs import FilesystemBlobStore
 from ..enrich.virustotal import is_supported as vt_is_supported
 
@@ -750,6 +751,7 @@ def _parse_filters(request: Request) -> svc.AdvisoryFilters:
         received_to=_date_param(q, "received_to"),
         resolution_overdue_only=q.get("overdue") == "1",
         flagged_only=q.get("flagged") == "1",
+        ioc_group=ioc_group(q.get("ioc_group")),
     )
     return filters
 

@@ -131,6 +131,22 @@ data/                        # all persistent data, ./data/<volume> (git- and do
 
 Newest first. Update this when work lands.
 
+### 2026-12-07 — IOC group counters: Domains, URLs, Hashes, IPs
+- **On request.** One definition, `core/services/ioc_groups.py`
+  (Hashes = MD5/SHA1/SHA256, IPs = IPv4/IPv6; other kinds are in no group).
+- **Tracker**: four more KPI tiles ("Hashes · in N advisories"), scoped
+  to the filters like the rest (one query, aggregate `FILTER` clauses).
+  Click adds `ioc_group=` (`AdvisoryFilters.ioc_group`, an `EXISTS`), shown
+  as a chip in the filter bar.
+- **IOC tab**: four counters above the table (`iocs.group_counts()`),
+  counting every tab filter except type/group, so they behave as a picker.
+  Click filters to the group (`IocFilters.ioc_group`); the export follows
+  it. architecture.md §3.3.6.
+- **Verified**: 8 new tests (group lookup, per-group IOC and advisory counts
+  in and out of a date range, tile count = list total, the IOC tab's
+  facet counts with and without the Python-side status filter, links and
+  chips on both pages); 893 passing, ruff/mypy clean.
+
 ### 2026-12-07 — KPI tiles follow the tracker filters; IOC tile
 - **On request.** `dashboard_stats(db, filters)` restricts every tile to
   the filtered advisories. The tiles re-render out-of-band with every

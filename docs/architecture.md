@@ -183,7 +183,11 @@ swaps. No Node build step, one deployable, one language.
   (`/iocs/export`, honours the tab's current filters) that includes each
   indicator's cached VirusTotal result alongside its defanged value.
   Filters: type, remediation status, value search, and the parent
-  advisory's received-date range (§3.3.5).
+  advisory's received-date range (§3.3.5). Above the table, a counter per
+  IOC group (Domains, URLs, Hashes, IPs, §3.3.6) counts the IOCs matching
+  every filter **except type/group**, so each one shows what picking it
+  would give. Clicking one shows only that group, replacing any type
+  choice. Clicking the active one clears it.
 - **Admin layout** (2026-10-06): four collapsible groups — **People & access**
   (Users, Microsoft sign-in), **Email intake** (Sources, Mailbox sync),
   **Ticketing** (Ivanti), **Enrichment** (NVD, VirusTotal). Each summary shows
@@ -447,13 +451,19 @@ the tiles as an out-of-band swap.
 | Resolution overdue | Open and past `resolution_due_at` | `overdue=1` |
 | CVE advisories / Threat landscape | Type | `type=…` |
 | **IOCs · in N advisories** (new) | Every IOC row on those advisories; N = how many carry any | `has_iocs=yes` |
+| **Domains / URLs / Hashes / IPs · in N advisories** (new) | IOCs of that group on those advisories; N = how many carry any of the group | `ioc_group=domain\|url\|hash\|ip` |
 | Ingested this week | Received today or in the six UTC days before | `received_from=<first day>`, or the later of that and the from-date already set |
 | Flagged for review (only if > 0) | Has an unresolved review flag | `flagged=1` |
 
+- **IOC groups** (`core.services.ioc_groups.IOC_GROUPS`): Domains =
+  `DOMAIN`; URLs = `URL`; Hashes = `MD5`, `SHA1`, `SHA256`; IPs = `IPV4`,
+  `IPV6`. Other kinds (email, filename, registry key, …) count toward
+  the IOC total but no group, so the four needn't add up to it.
+  The group counts on the tracker and IOC tab come from this one table.
 - A tile's link is the **current filters plus its own condition**, back
   to page 1, so it opens the set it counted.
 - Conditions a tile sets that have no control in the filter bar (`open_only`,
-  `unacknowledged_only`, `overdue`, `flagged`) show as ticked chips in the
+  `unacknowledged_only`, `overdue`, `flagged`, `ioc_group`) show as ticked chips in the
   bar while applied. Unticking one removes it; Clear removes all.
 - `overdue=1` and `flagged=1` were linked from the tiles before but never
   read, so those two tiles opened the unfiltered list. They are now real

@@ -433,3 +433,111 @@ class TestDashboardWeb:
         assert 'name="open_only" value="1" checked' in r.text
         assert 'name="flagged" value="1" checked' in r.text
         assert 'name="overdue"' not in r.text.split('class="filter-bar"', 1)[1].split("</form>")[0]
+
+
+# ─── IOC group counters (Domains, URLs, Hashes, IPs) ────────────────────────
+
+
+def _typed(db: Any, advisory: Advisory, *types: IocType) -> None:
+    for i, ioc_type in enumerate(types):
+        db.add(
+            AdvisoryIoc(
+                advisory_id=advisory.id,
+                ioc_type=ioc_type,
+                value=f"{advisory.external_ref}-{ioc_type.value}-{i}",
+                defanged_value=f"{advisory.external_ref}-{ioc_type.value}-{i}",
+            )
+        )
+    db.flush()
+
+
+def _group_map(pairs: Any) -> dict[str, Any]:
+    return {row[0].key: tuple(row[1:]) for row in pairs}
+
+
+class TestIocGroups:
+    def test_lookup(self) -> None:
+        from advisory_hub.core.services.ioc_groups import IOC_GROUPS, ioc_group
+
+        assert [g.label for g in IOC_GROUPS] == ["Domains", "URLs", "Hashes", "IPs"]
+        assert ioc_group("hash").types == {IocType.MD5, IocType.SHA1, IocType.SHA256}
+        assert ioc_group("bogus") is None and ioc_group(None) is None
+
+    def test_dashboard_counts_iocs_and_advisories_per_group(self, db, source: Source) -> None:
+        a = _advisory(db, source, "FLT-A", _at(10))
+        _typed(db, a, IocType.MD5, IocType.SHA256, IocType.DOMAIN, IocType.EMAIL)
+        b = _advisory(db, source, "FLT-B", _at(10))
+        _typed(db, b, IocType.SHA1, IocType.IPV4, IocType.IPV6)
+        out = _advisory(db, source, "FLT-OUT", _at(20))
+        _typed(db, out, IocType.URL, IocType.URL)
+
+        everything = _group_map(adv_svc.dashboard_stats(db).ioc_groups)
+        assert everything == {"domain": (1, 1), "url": (2, 1), "hash": (3, 2), "ip": (2, 1)}
+
+        in_range = adv_svc.dashboard_stats(
+            db, adv_svc.AdvisoryFilters(received_to=date(2026, 8, 15))
+        )
+        assert _group_map(in_range.ioc_groups)["url"] == (0, 0)
+        assert in_range.ioc_total == 7  # the EMAIL is in the total, in no group
+
+    def test_tracker_filter_by_group(self, db, source: Source) -> None:
+        from advisory_hub.core.services.ioc_groups import ioc_group
+
+        _typed(db, _advisory(db, source, "FLT-HASHES", _at(10)), IocType.MD5, IocType.MD5)
+        _typed(db, _advisory(db, source, "FLT-DOMAIN", _at(10)), IocType.DOMAIN)
+        _advisory(db, source, "FLT-NONE", _at(10))
+        filters = adv_svc.AdvisoryFilters(ioc_group=ioc_group("hash"))
+        result = adv_svc.list_advisories(db, filters)
+        assert _refs(result) == {"FLT-HASHES"} and result.total == 1
+        # The tile's count and the list it opens agree.
+        assert _group_map(adv_svc.dashboard_stats(db).ioc_groups)["hash"] == (2, 1)
+
+    def test_ioc_tab_counts_ignore_type_but_honour_other_filters(self, db, source: Source) -> None:
+        from advisory_hub.core.services.ioc_groups import ioc_group
+
+        _typed(db, _advisory(db, source, "FLT-IN", _at(10)), IocType.MD5, IocType.IPV4)
+        _typed(db, _advisory(db, source, "FLT-OUT", _at(20)), IocType.MD5)
+        filters = ioc_svc.IocFilters(ioc_group=ioc_group("ip"), received_to=date(2026, 8, 15))
+        counts = {g.key: n for g, n in ioc_svc.group_counts(db, filters)}
+        assert counts == {"domain": 0, "url": 0, "hash": 1, "ip": 1}
+        assert ioc_svc.list_iocs(db, filters).total == 1  # the IPv4 only
+
+    def test_ioc_tab_counts_with_status_filter(self, db, source: Source) -> None:
+        adv = _advisory(db, source, "FLT-S", _at(10))
+        _typed(db, adv, IocType.SHA256, IocType.URL)
+        ioc = db.query(AdvisoryIoc).filter_by(advisory_id=adv.id).first()
+        status = ioc_svc.effective_status(ioc, adv)
+        counts = {
+            g.key: n for g, n in ioc_svc.group_counts(db, ioc_svc.IocFilters(status=[status]))
+        }
+        assert counts == {"domain": 0, "url": 1, "hash": 1, "ip": 0}
+
+
+class TestIocGroupsWeb:
+    def test_landing_tiles_link_to_the_group_filter(self, db, web, source: Source) -> None:
+        _typed(db, _advisory(db, source, "FLT-H", _at(10)), IocType.MD5, IocType.SHA1)
+        _typed(db, _advisory(db, source, "FLT-D", _at(10)), IocType.DOMAIN)
+        r = web.get("/", params={"received_from": "2026-08-01"})
+        dashboard = r.text.split('id="dashboard"', 1)[1].split("</div>", 1)[0]
+        assert "Hashes &middot; in 1 advisory" in dashboard
+        assert "received_from=2026-08-01&amp;ioc_group=hash" in dashboard
+
+        filtered = web.get("/", params={"ioc_group": "hash"})
+        assert "FLT-H" in filtered.text and "FLT-D" not in filtered.text
+        assert 'name="ioc_group" value="hash" checked' in filtered.text
+
+    def test_ioc_tab_counters(self, db, web, source: Source) -> None:
+        _typed(db, _advisory(db, source, "FLT-H", _at(10)), IocType.MD5, IocType.IPV4)
+        r = web.get("/iocs", params={"ioc_group": "ip", "ioc_type": "MD5", "page": "2"})
+        assert r.status_code == 200
+        counters = r.text.split('class="stat-grid ioc-groups"', 1)[1].split("</div>", 1)[0]
+        # Active group toggles off; others replace type/group and reset the page.
+        assert 'href="/iocs?"' in counters
+        assert 'href="/iocs?ioc_group=hash"' in counters
+        assert 'aria-current="true"' in counters
+        assert 'name="ioc_group" value="ip" checked' in r.text
+
+        only_ips = web.get("/iocs", params={"ioc_group": "ip"})
+        assert (
+            "flt-h-ipv4-1" in only_ips.text.lower() and "flt-h-md5-0" not in only_ips.text.lower()
+        )

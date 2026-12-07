@@ -28,6 +28,15 @@
     <span class="value">{{ stats.ioc_total }}</span>
     <span class="label">IOCs &middot; in {{ stats.advisories_with_iocs }} advisor{{ 'y' if stats.advisories_with_iocs == 1 else 'ies' }}</span>
   </a>
+  {# Domains / URLs / Hashes / IPs (core.services.ioc_groups). Other kinds
+     (emails, filenames, …) are in the IOC total but no group. #}
+  {% for group, iocs, advisories in stats.ioc_groups %}
+  <a class="stat-tile" href="{{ tile_url(ioc_group=group.key) }}"
+     title="{{ group.label }} across the advisories in view; opens the {{ advisories }} advisor{{ 'y' if advisories == 1 else 'ies' }} carrying any">
+    <span class="value">{{ iocs }}</span>
+    <span class="label">{{ group.label }} &middot; in {{ advisories }} advisor{{ 'y' if advisories == 1 else 'ies' }}</span>
+  </a>
+  {% endfor %}
   <a class="stat-tile" href="{{ tile_url(received_from=week_from(stats.week_start)) }}">
     <span class="value">{{ stats.ingested_this_week }}</span>
     <span class="label">Ingested this week</span>

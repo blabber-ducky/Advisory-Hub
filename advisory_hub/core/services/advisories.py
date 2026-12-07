@@ -39,6 +39,7 @@ from ..models.enums import (
     SourceMethod,
 )
 from .audit import Actor, record
+from .ioc_groups import IOC_GROUPS, IocGroup
 from .received_range import received_between
 
 
@@ -132,6 +133,8 @@ class AdvisoryFilters:
     resolution_overdue_only: bool = False
     # Has at least one unresolved review flag — the "Flagged for review" tile.
     flagged_only: bool = False
+    # Carries at least one IOC of this group (Domains, URLs, Hashes, IPs).
+    ioc_group: IocGroup | None = None
 
     def is_empty(self) -> bool:
         return not any(
@@ -149,6 +152,7 @@ class AdvisoryFilters:
                 self.received_to,
                 self.resolution_overdue_only,
                 self.flagged_only,
+                self.ioc_group,
             )
         )
 
@@ -201,6 +205,15 @@ def _apply_filters[S: Select[Any]](stmt: S, filters: AdvisoryFilters) -> S:
             Advisory.status.in_(OPEN_STATUSES),
             Advisory.resolution_due_at.isnot(None),
             Advisory.resolution_due_at < utcnow(),
+        )
+    if filters.ioc_group:
+        stmt = stmt.where(
+            select(AdvisoryIoc.id)
+            .where(
+                AdvisoryIoc.advisory_id == Advisory.id,
+                AdvisoryIoc.ioc_type.in_(filters.ioc_group.types),
+            )
+            .exists()
         )
     if filters.flagged_only:
         stmt = stmt.where(
@@ -689,6 +702,8 @@ class DashboardStats:
     # IOCs across the advisories in scope, and how many of them carry any.
     ioc_total: int = 0
     advisories_with_iocs: int = 0
+    # Per group, in IOC_GROUPS order: (group, IOCs, advisories carrying any).
+    ioc_groups: list[tuple[IocGroup, int, int]] = field(default_factory=list)
 
 
 def dashboard_stats(db: DbSession, filters: AdvisoryFilters | None = None) -> DashboardStats:
@@ -742,13 +757,24 @@ def dashboard_stats(db: DbSession, filters: AdvisoryFilters | None = None) -> Da
         or 0
     )
 
+    # One query: the totals, then an (IOCs, advisories) pair per group via
+    # aggregate FILTER clauses.
+    aggregates: list[Any] = [func.count(), func.count(func.distinct(AdvisoryIoc.advisory_id))]
+    for group in IOC_GROUPS:
+        in_group = AdvisoryIoc.ioc_type.in_(group.types)
+        aggregates.append(func.count().filter(in_group))
+        aggregates.append(func.count(func.distinct(AdvisoryIoc.advisory_id)).filter(in_group))
     ioc_row = db.execute(
-        select(func.count(), func.count(func.distinct(AdvisoryIoc.advisory_id)))
+        select(*aggregates)
         .select_from(AdvisoryIoc)
         .join(Advisory, Advisory.id == AdvisoryIoc.advisory_id)
         .where(in_scope)
     ).one()
     stats.ioc_total, stats.advisories_with_iocs = ioc_row[0] or 0, ioc_row[1] or 0
+    stats.ioc_groups = [
+        (group, ioc_row[2 + 2 * i] or 0, ioc_row[3 + 2 * i] or 0)
+        for i, group in enumerate(IOC_GROUPS)
+    ]
 
     return stats
 

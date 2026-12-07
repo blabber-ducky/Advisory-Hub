@@ -26,6 +26,7 @@ from ..core.models.enums import IocRemediationStatus, IocType, Role
 from ..core.services import iocs as svc
 from ..core.services import vt_lookup as vt_svc
 from ..core.services.auth import PermissionDeniedError, Principal
+from ..core.services.ioc_groups import ioc_group
 from ..enrich.virustotal import is_supported as vt_is_supported
 
 router = APIRouter(include_in_schema=False)
@@ -209,6 +210,8 @@ def _table_context(
         "can_edit": principal.user is not None and principal.user.role.satisfies(Role.ANALYST),
         "page_url": lambda page: _page_url(request, page),
         "current_query_string": str(request.query_params),
+        "group_counts": svc.group_counts(db, filters),
+        "group_url": lambda key: _group_url(request, key),
     }
 
 
@@ -220,6 +223,23 @@ def _page_url(request: Request, page: int) -> str:
     return f"/iocs?{urlencode(params, doseq=True)}"
 
 
+def _group_url(request: Request, key: str) -> str:
+    """A group counter's link: the current filters with the type/group
+    choice replaced by this group, page 1. Clicking the active group's
+    counter again clears it."""
+    from urllib.parse import urlencode
+
+    active = request.query_params.get("ioc_group")
+    params = [
+        (k, v)
+        for k, v in request.query_params.multi_items()
+        if k not in {"ioc_type", "ioc_group", "page"}
+    ]
+    if key != active:
+        params.append(("ioc_group", key))
+    return f"/iocs?{urlencode(params)}"
+
+
 def _parse_filters(request: Request) -> svc.IocFilters:
     q = request.query_params
     return svc.IocFilters(
@@ -228,6 +248,7 @@ def _parse_filters(request: Request) -> svc.IocFilters:
         q=q.get("q", "").strip() or None,
         received_from=_date_param(q, "received_from"),
         received_to=_date_param(q, "received_to"),
+        ioc_group=ioc_group(q.get("ioc_group")),
     )
 
 

@@ -81,13 +81,15 @@
   {# Conditions set by clicking a KPI tile. Only shown while applied, as
      ticked boxes, so they survive changing another filter and can be
      removed one at a time. #}
-  {% for name, active, label in [
-       ('open_only', filters.open_only, 'Open only'),
-       ('unacknowledged_only', filters.unacknowledged_only, 'Unacknowledged'),
-       ('overdue', filters.resolution_overdue_only, 'Resolution overdue'),
-       ('flagged', filters.flagged_only, 'Flagged for review'),
-     ] if active %}
-  <label class="filter-chip"><input type="checkbox" name="{{ name }}" value="1" checked
+  {% for name, value, label in [
+       ('open_only', '1' if filters.open_only, 'Open only'),
+       ('unacknowledged_only', '1' if filters.unacknowledged_only, 'Unacknowledged'),
+       ('overdue', '1' if filters.resolution_overdue_only, 'Resolution overdue'),
+       ('flagged', '1' if filters.flagged_only, 'Flagged for review'),
+       ('ioc_group', filters.ioc_group.key if filters.ioc_group,
+        'Has ' ~ (filters.ioc_group.label | lower if filters.ioc_group else '')),
+     ] if value %}
+  <label class="filter-chip"><input type="checkbox" name="{{ name }}" value="{{ value }}" checked
          onchange="this.form.requestSubmit()"> {{ label }}</label>
   {% endfor %}
 

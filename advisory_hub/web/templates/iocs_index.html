@@ -31,6 +31,10 @@
   </select>
   <input type="search" name="q" placeholder="Search value&hellip;" value="{{ filters.q or '' }}">
   {% include "_received_range.html" %}
+  {% if filters.ioc_group %}
+  <label class="filter-chip"><input type="checkbox" name="ioc_group" value="{{ filters.ioc_group.key }}" checked
+         onchange="this.form.requestSubmit()"> {{ filters.ioc_group.label }} only</label>
+  {% endif %}
   <button type="submit">Filter</button>
   {% if not filters.is_empty() %}
   <a class="clear-link" href="/iocs" hx-get="/iocs" hx-target="#iocs-table-region" hx-push-url="true">Clear</a>
