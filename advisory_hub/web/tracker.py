@@ -69,7 +69,7 @@ def index(request: Request, db: DbSession = Depends(db_session)) -> object:
             "principal": principal,
             "title": "Tracker",
             "active_nav": "tracker",
-            "stats": svc.dashboard_stats(db),
+            "stats": svc.dashboard_stats(db, filters),
             "sources": svc.sources_for_filter(db),
             "statuses": list(AdvisoryStatus),
             "types": list(AdvisoryType),
@@ -88,8 +88,9 @@ def index(request: Request, db: DbSession = Depends(db_session)) -> object:
     )
 
     if request.headers.get("hx-request") == "true":
-        # Filter/pagination requests re-render only the table region.
-        return templates.TemplateResponse(request, "_tracker_table.html", context)
+        # Filter/pagination/refresh requests re-render the table, plus the KPI
+        # tiles out-of-band so their counts follow the same filters.
+        return templates.TemplateResponse(request, "_tracker_partial.html", context)
     return templates.TemplateResponse(request, "index.html", context)
 
 
@@ -747,6 +748,8 @@ def _parse_filters(request: Request) -> svc.AdvisoryFilters:
         has_iocs={"yes": True, "no": False}.get(q.get("has_iocs", "")),
         received_from=_date_param(q, "received_from"),
         received_to=_date_param(q, "received_to"),
+        resolution_overdue_only=q.get("overdue") == "1",
+        flagged_only=q.get("flagged") == "1",
     )
     return filters
 
@@ -807,6 +810,22 @@ def _table_context(
         params["page"] = str(page)
         return f"/?{urlencode(params, doseq=True)}"
 
+    def tile_url(**narrow: str) -> str:
+        """A KPI tile's link: the current filters plus the tile's own
+        condition, back to page 1 — so a tile opens exactly the set it
+        counted, not the whole database."""
+        params = [(k, v) for k, v in request.query_params.multi_items() if k not in narrow]
+        params = [(k, v) for k, v in params if k != "page"]
+        params.extend(narrow.items())
+        return f"/?{urlencode(params)}"
+
+    def week_from(week_start: date | None) -> str:
+        """`received_from` for the "this week" tile: the later of the week's
+        first day and any from-date already applied, so it narrows rather
+        than widens."""
+        days = [d for d in (week_start, filters.received_from) if d]
+        return max(days).isoformat() if days else ""
+
     return {
         "result": result,
         "filters": filters,
@@ -815,4 +834,6 @@ def _table_context(
         "ioc_breakdowns": ioc_breakdowns,
         "now": utcnow(),
         "page_url": page_url,
+        "tile_url": tile_url,
+        "week_from": week_from,
     }

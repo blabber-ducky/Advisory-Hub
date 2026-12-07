@@ -11,6 +11,7 @@ import base64
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import Select, Subquery, and_, func, or_, select
 from sqlalchemy.orm import InstrumentedAttribute, selectinload
@@ -127,6 +128,10 @@ class AdvisoryFilters:
     # Inclusive UTC calendar days — see `received_range`.
     received_from: date | None = None
     received_to: date | None = None
+    # Open and past its resolution deadline — the "Resolution overdue" tile.
+    resolution_overdue_only: bool = False
+    # Has at least one unresolved review flag — the "Flagged for review" tile.
+    flagged_only: bool = False
 
     def is_empty(self) -> bool:
         return not any(
@@ -142,6 +147,8 @@ class AdvisoryFilters:
                 self.has_iocs is not None,
                 self.received_from,
                 self.received_to,
+                self.resolution_overdue_only,
+                self.flagged_only,
             )
         )
 
@@ -166,9 +173,7 @@ class AdvisoryListResult:
         return self.page > 1
 
 
-def _apply_filters(
-    stmt: Select[tuple[Advisory]], filters: AdvisoryFilters
-) -> Select[tuple[Advisory]]:
+def _apply_filters[S: Select[Any]](stmt: S, filters: AdvisoryFilters) -> S:
     if filters.status:
         stmt = stmt.where(Advisory.status.in_(filters.status))
     if filters.type:
@@ -190,6 +195,18 @@ def _apply_filters(
     if filters.received_from or filters.received_to:
         stmt = stmt.where(
             received_between(Advisory.received_at, filters.received_from, filters.received_to)
+        )
+    if filters.resolution_overdue_only:
+        stmt = stmt.where(
+            Advisory.status.in_(OPEN_STATUSES),
+            Advisory.resolution_due_at.isnot(None),
+            Advisory.resolution_due_at < utcnow(),
+        )
+    if filters.flagged_only:
+        stmt = stmt.where(
+            select(AdvisoryFlag.id)
+            .where(AdvisoryFlag.advisory_id == Advisory.id, AdvisoryFlag.resolved_at.is_(None))
+            .exists()
         )
     if filters.q:
         # plainto_tsquery tolerates arbitrary user input without raising on
@@ -665,66 +682,81 @@ class DashboardStats:
     by_severity: dict[str, int] = field(default_factory=dict)
     by_type: dict[str, int] = field(default_factory=dict)
     ingested_this_week: int = 0
+    # First UTC day of "this week" — today and the six days before it. The
+    # tile links to `received_from=<this>`, so it's exposed, not recomputed.
+    week_start: date | None = None
     flagged_for_review: int = 0
+    # IOCs across the advisories in scope, and how many of them carry any.
+    ioc_total: int = 0
+    advisories_with_iocs: int = 0
 
 
-def dashboard_stats(db: DbSession) -> DashboardStats:
+def dashboard_stats(db: DbSession, filters: AdvisoryFilters | None = None) -> DashboardStats:
+    """The KPI tiles. With `filters`, every number counts only the advisories
+    the tracker table would list for the same filters — the tiles describe
+    what's on screen, not the whole database."""
     now = utcnow()
     stats = DashboardStats()
+    filters = filters or AdvisoryFilters()
 
-    open_stmt = select(func.count()).select_from(Advisory).where(Advisory.status.in_(OPEN_STATUSES))
-    stats.total_open = db.scalar(open_stmt) or 0
+    # Every query below is restricted to this set of advisory ids. With no
+    # filters it's every advisory and the WHERE is a no-op.
+    in_scope = Advisory.id.in_(_apply_filters(select(Advisory.id), filters).scalar_subquery())
 
-    unacked_stmt = select(Advisory).where(
-        Advisory.acknowledged_at.is_(None), Advisory.status != AdvisoryStatus.NOT_APPLICABLE
-    )
-    unacked = list(db.scalars(unacked_stmt).all())
-    stats.unacknowledged = len(unacked)
-    stats.ack_overdue = sum(1 for a in unacked if a.ack_due_at and a.ack_due_at < now)
-    stats.ack_due_soon = sum(
-        1 for a in unacked if a.ack_due_at and now <= a.ack_due_at < now + timedelta(hours=2)
-    )
+    def count(*where: Any) -> int:
+        return db.scalar(select(func.count()).select_from(Advisory).where(in_scope, *where)) or 0
 
-    stats.resolution_overdue = (
-        db.scalar(
-            select(func.count())
-            .select_from(Advisory)
-            .where(
-                Advisory.status.in_(OPEN_STATUSES),
-                Advisory.resolution_due_at.isnot(None),
-                Advisory.resolution_due_at < now,
-            )
-        )
-        or 0
+    stats.total_open = count(Advisory.status.in_(OPEN_STATUSES))
+
+    unacked = [
+        Advisory.acknowledged_at.is_(None),
+        Advisory.status != AdvisoryStatus.NOT_APPLICABLE,
+    ]
+    stats.unacknowledged = count(*unacked)
+    stats.ack_overdue = count(*unacked, Advisory.ack_due_at < now)
+    stats.ack_due_soon = count(
+        *unacked, Advisory.ack_due_at >= now, Advisory.ack_due_at < now + timedelta(hours=2)
     )
 
-    stats.by_status = _count_by(db, Advisory.status)
-    stats.by_severity = _count_by(db, Advisory.severity)
-    stats.by_type = _count_by(db, Advisory.type)
-
-    stats.ingested_this_week = (
-        db.scalar(
-            select(func.count())
-            .select_from(Advisory)
-            .where(Advisory.received_at >= now - timedelta(days=7))
-        )
-        or 0
+    stats.resolution_overdue = count(
+        Advisory.status.in_(OPEN_STATUSES),
+        Advisory.resolution_due_at.isnot(None),
+        Advisory.resolution_due_at < now,
     )
+
+    stats.by_status = _count_by(db, Advisory.status, in_scope)
+    stats.by_severity = _count_by(db, Advisory.severity, in_scope)
+    stats.by_type = _count_by(db, Advisory.type, in_scope)
+
+    # Whole UTC days, like the received-date filter the tile links to, so the
+    # count and the list it opens agree.
+    stats.week_start = now.date() - timedelta(days=6)
+    stats.ingested_this_week = count(received_between(Advisory.received_at, stats.week_start, None))
 
     stats.flagged_for_review = (
         db.scalar(
-            select(func.count(func.distinct(AdvisoryFlag.advisory_id))).where(
-                AdvisoryFlag.resolved_at.is_(None)
-            )
+            select(func.count(func.distinct(AdvisoryFlag.advisory_id)))
+            .join(Advisory, Advisory.id == AdvisoryFlag.advisory_id)
+            .where(AdvisoryFlag.resolved_at.is_(None), in_scope)
         )
         or 0
     )
+
+    ioc_row = db.execute(
+        select(func.count(), func.count(func.distinct(AdvisoryIoc.advisory_id)))
+        .select_from(AdvisoryIoc)
+        .join(Advisory, Advisory.id == AdvisoryIoc.advisory_id)
+        .where(in_scope)
+    ).one()
+    stats.ioc_total, stats.advisories_with_iocs = ioc_row[0] or 0, ioc_row[1] or 0
 
     return stats
 
 
-def _count_by(db: DbSession, column: InstrumentedAttribute[object]) -> dict[str, int]:
-    rows = db.execute(select(column, func.count()).group_by(column)).all()
+def _count_by(
+    db: DbSession, column: InstrumentedAttribute[object], in_scope: Any
+) -> dict[str, int]:
+    rows = db.execute(select(column, func.count()).where(in_scope).group_by(column)).all()
     return {(v.value if v is not None else "UNSET"): c for v, c in rows}
 
 

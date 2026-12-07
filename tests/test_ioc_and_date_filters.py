@@ -311,3 +311,125 @@ class TestRestApi:
         bad = client.get("/api/v1/advisories", params={"received_from": "nope"}, headers=headers)
         assert bad.status_code == 422
         get_settings.cache_clear()
+
+
+# ─── KPI tiles follow the filters ───────────────────────────────────────────
+
+
+class TestDashboardStatsFollowFilters:
+    def test_unfiltered_counts_everything_including_iocs(self, db, source: Source) -> None:
+        _iocs(db, _advisory(db, source, "FLT-A", _at(10)), 3)
+        _iocs(db, _advisory(db, source, "FLT-B", _at(20)), 2)
+        _advisory(db, source, "FLT-C", _at(20))
+        stats = adv_svc.dashboard_stats(db)
+        assert (stats.ioc_total, stats.advisories_with_iocs) == (5, 2)
+        assert stats.total_open == 3
+
+    def test_every_tile_counts_only_the_filtered_set(self, db, source: Source) -> None:
+        inside = _advisory(db, source, "FLT-IN", _at(10))
+        _iocs(db, inside, 2)
+        from advisory_hub.core.models.advisory import AdvisoryFlag
+        from advisory_hub.core.models.enums import FlagKind
+
+        outside = _advisory(db, source, "FLT-OUT", _at(20))
+        _iocs(db, outside, 7)
+        db.add(AdvisoryFlag(advisory_id=outside.id, kind=FlagKind.LOW_TYPE_CONFIDENCE, detail={}))
+        db.flush()
+
+        stats = adv_svc.dashboard_stats(
+            db,
+            adv_svc.AdvisoryFilters(received_from=date(2026, 8, 9), received_to=date(2026, 8, 11)),
+        )
+        assert stats.total_open == 1
+        assert stats.unacknowledged == 1
+        assert stats.by_type == {"CVE_ADVISORY": 1}
+        assert stats.by_status == {"NEW": 1}
+        assert (stats.ioc_total, stats.advisories_with_iocs) == (2, 1)
+        assert stats.flagged_for_review == 0  # the flag is on the excluded advisory
+
+    def test_matches_the_table_for_has_iocs_false(self, db, source: Source) -> None:
+        _iocs(db, _advisory(db, source, "FLT-WITH", _at(10)), 4)
+        _advisory(db, source, "FLT-WITHOUT", _at(10))
+        filters = adv_svc.AdvisoryFilters(has_iocs=False)
+        stats = adv_svc.dashboard_stats(db, filters)
+        assert stats.total_open == adv_svc.list_advisories(db, filters).total == 1
+        assert stats.ioc_total == 0
+
+    def test_ingested_this_week_uses_whole_utc_days(self, db, source: Source) -> None:
+        now = datetime.now(UTC)
+        week_start = now.date() - timedelta(days=6)
+        start = datetime.combine(week_start, datetime.min.time(), tzinfo=UTC)
+        _advisory(db, source, "FLT-FIRST-DAY", start)
+        _advisory(db, source, "FLT-DAY-BEFORE", start - timedelta(seconds=1))
+        stats = adv_svc.dashboard_stats(db)
+        assert stats.week_start == week_start
+        assert stats.ingested_this_week == 1
+        # ...and the tile's target list agrees with the count.
+        listed = adv_svc.list_advisories(db, adv_svc.AdvisoryFilters(received_from=week_start))
+        assert listed.total == 1
+
+
+class TestTileFilters:
+    """The "Resolution overdue" and "Flagged" tiles used to link to
+    parameters nothing read, opening the unfiltered list."""
+
+    def test_resolution_overdue_only(self, db, source: Source) -> None:
+        _advisory(db, source, "FLT-OLD", datetime(2020, 1, 1, tzinfo=UTC))  # long overdue
+        _advisory(db, source, "FLT-FRESH", datetime.now(UTC))
+        filters = adv_svc.AdvisoryFilters(resolution_overdue_only=True)
+        assert _refs(adv_svc.list_advisories(db, filters)) == {"FLT-OLD"}
+        assert adv_svc.dashboard_stats(db).resolution_overdue == 1
+
+    def test_flagged_only_ignores_resolved_flags(self, db, source: Source) -> None:
+        from advisory_hub.core.models.advisory import AdvisoryFlag
+        from advisory_hub.core.models.enums import FlagKind
+
+        open_flag = _advisory(db, source, "FLT-FLAGGED", _at(10))
+        resolved = _advisory(db, source, "FLT-RESOLVED", _at(10))
+        _advisory(db, source, "FLT-CLEAN", _at(10))
+        db.add_all(
+            [
+                AdvisoryFlag(
+                    advisory_id=open_flag.id, kind=FlagKind.LOW_TYPE_CONFIDENCE, detail={}
+                ),
+                AdvisoryFlag(
+                    advisory_id=resolved.id,
+                    kind=FlagKind.LOW_TYPE_CONFIDENCE,
+                    detail={},
+                    resolved_at=datetime.now(UTC),
+                ),
+            ]
+        )
+        db.flush()
+        filters = adv_svc.AdvisoryFilters(flagged_only=True)
+        assert _refs(adv_svc.list_advisories(db, filters)) == {"FLT-FLAGGED"}
+
+
+class TestDashboardWeb:
+    def test_full_page_tiles_reflect_filters_and_keep_them_in_links(
+        self, db, web, source: Source
+    ) -> None:
+        _iocs(db, _advisory(db, source, "FLT-IN", _at(10)), 2)
+        _iocs(db, _advisory(db, source, "FLT-OUT", _at(20)), 7)
+        r = web.get("/", params={"received_from": "2026-08-09", "received_to": "2026-08-11"})
+        assert r.status_code == 200
+        dashboard = r.text.split('id="dashboard"', 1)[1].split("</div>", 1)[0]
+        assert '<span class="value">2</span>' in dashboard  # IOCs in range, not 9
+        assert "in 1 advisory<" in dashboard
+        assert "has_iocs=yes" in dashboard
+        assert "received_from=2026-08-09" in dashboard  # tiles narrow, never widen
+        assert "hx-swap-oob" not in dashboard
+
+    def test_htmx_filter_request_swaps_the_tiles_out_of_band(self, db, web, source: Source) -> None:
+        _iocs(db, _advisory(db, source, "FLT-IN", _at(10)), 2)
+        _iocs(db, _advisory(db, source, "FLT-OUT", _at(20)), 7)
+        r = web.get("/", params={"received_to": "2026-08-11"}, headers={"HX-Request": "true"})
+        assert 'id="tracker-body"' in r.text
+        assert 'id="dashboard" class="stat-grid" hx-swap-oob="true"' in r.text
+        assert "IOCs &middot; in 1 advisory" in r.text
+
+    def test_tile_conditions_show_as_removable_chips(self, db, web, source: Source) -> None:
+        r = web.get("/", params={"open_only": "1", "flagged": "1"})
+        assert 'name="open_only" value="1" checked' in r.text
+        assert 'name="flagged" value="1" checked' in r.text
+        assert 'name="overdue"' not in r.text.split('class="filter-bar"', 1)[1].split("</form>")[0]

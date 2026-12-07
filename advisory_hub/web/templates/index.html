@@ -78,6 +78,19 @@
 
   {% include "_received_range.html" %}
 
+  {# Conditions set by clicking a KPI tile. Only shown while applied, as
+     ticked boxes, so they survive changing another filter and can be
+     removed one at a time. #}
+  {% for name, active, label in [
+       ('open_only', filters.open_only, 'Open only'),
+       ('unacknowledged_only', filters.unacknowledged_only, 'Unacknowledged'),
+       ('overdue', filters.resolution_overdue_only, 'Resolution overdue'),
+       ('flagged', filters.flagged_only, 'Flagged for review'),
+     ] if active %}
+  <label class="filter-chip"><input type="checkbox" name="{{ name }}" value="1" checked
+         onchange="this.form.requestSubmit()"> {{ label }}</label>
+  {% endfor %}
+
   {# Re-submits the whole filter form on change, so sorting and filtering
      always travel together as one query rather than two round trips. #}
   <select name="sort" title="Sort order" onchange="this.form.requestSubmit()">

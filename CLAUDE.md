@@ -131,6 +131,27 @@ data/                        # all persistent data, ./data/<volume> (git- and do
 
 Newest first. Update this when work lands.
 
+### 2026-12-07 — KPI tiles follow the tracker filters; IOC tile
+- **On request.** `dashboard_stats(db, filters)` restricts every tile to
+  the filtered advisories. The tiles re-render out-of-band with every
+  htmx table response (`_tracker_partial.html`), so they also update after
+  paging and status changes. New tile: **IOCs · in N advisories** (links
+  to `has_iocs=yes`). architecture.md §3.3.6.
+- Each tile's link is the current filters plus its own condition.
+  Tile-only conditions show as removable chips in the filter bar, so
+  changing a date after clicking a tile doesn't silently drop it.
+- **Bug fixed along the way**: the Resolution overdue and Flagged tiles
+  linked to `overdue=1`/`flagged=1`, which nothing parsed, so clicking
+  them opened the unfiltered list. Both are now real filters. "Ingested this
+  week" now uses whole UTC days so it matches its link.
+- **Known, not changed**: the Unacknowledged count leaves out Not
+  applicable advisories; `unacknowledged_only` (also a REST filter) doesn't.
+- **Verified**: 9 new tests in `tests/test_ioc_and_date_filters.py`
+  (every tile scoped to a date range, count = table total, week boundary
+  at 00:00 UTC, both new filters, rendered tiles, the out-of-band swap,
+  chips); 885 passing, ruff/mypy clean. The only failure is the same
+  flaky `test_user_admin` ordering test as below.
+
 ### 2026-12-07 — Filters: IOC presence, received-date range
 - **On request.** Tracker filter bar: **Has IOCs / No IOCs**
   (`AdvisoryFilters.has_iocs`, an `EXISTS`, so no duplicate rows) and a

@@ -112,7 +112,8 @@ swaps. No Node build step, one deployable, one language.
   offers, alongside date and severity, **Most/Fewest IOC types** and
   **Most/Fewest IOCs**; the two rank differently on purpose — see the table
   in §3.3.1. The filter bar also has **Has IOCs / No IOCs** and a
-  **received-date range** (§3.3.5). A "Scan inbox now" button
+  **received-date range** (§3.3.5), and the KPI tiles count only what
+  the filters select (§3.3.6). A "Scan inbox now" button
   (ANALYST+, `POST /inbox/scan`) runs `ingest.pipeline.process_inbox()`
   immediately rather than waiting for the worker's background poller's next
   sweep — the same function the poller and `advisory-hub watch` call, safe
@@ -429,8 +430,40 @@ Added 2026-12-07, on request.
 - One shared helper, `core.services.received_range`, builds the date clause
   for both the tracker and the IOC tab so they can't disagree on the
   boundary.
-- These filters cover the tables only. The dashboard KPI tiles above the
-  tracker still count every advisory.
+
+#### 3.3.6 KPI tiles follow the filters
+
+Added 2026-12-07, on request. Every tile above the tracker counts only the
+advisories the table lists for the same filters, and re-renders whenever
+the table does (filter change, paging, a status change elsewhere on the
+page). `dashboard_stats(db, filters)` restricts each count to the
+filtered advisory ids; the htmx response (`_tracker_partial.html`) carries
+the tiles as an out-of-band swap.
+
+| Tile | Counts, within the filtered advisories | Click adds |
+|---|---|---|
+| Open advisories | Status is open | `open_only=1` |
+| Unacknowledged (· N overdue) | Not acknowledged, not Not applicable | `unacknowledged_only=1` |
+| Resolution overdue | Open and past `resolution_due_at` | `overdue=1` |
+| CVE advisories / Threat landscape | Type | `type=…` |
+| **IOCs · in N advisories** (new) | Every IOC row on those advisories; N = how many carry any | `has_iocs=yes` |
+| Ingested this week | Received today or in the six UTC days before | `received_from=<first day>`, or the later of that and the from-date already set |
+| Flagged for review (only if > 0) | Has an unresolved review flag | `flagged=1` |
+
+- A tile's link is the **current filters plus its own condition**, back
+  to page 1, so it opens the set it counted.
+- Conditions a tile sets that have no control in the filter bar (`open_only`,
+  `unacknowledged_only`, `overdue`, `flagged`) show as ticked chips in the
+  bar while applied. Unticking one removes it; Clear removes all.
+- `overdue=1` and `flagged=1` were linked from the tiles before but never
+  read, so those two tiles opened the unfiltered list. They are now real
+  filters (`AdvisoryFilters.resolution_overdue_only` / `flagged_only`),
+  web only.
+- "Ingested this week" used to be a rolling 168 hours. It now uses whole
+  UTC days, so it matches the date filter its link applies.
+- Known mismatch: the Unacknowledged count leaves out Not applicable
+  advisories, but `unacknowledged_only=1` (also a REST filter) doesn't, so
+  the list can be longer than the count.
 
 ### 3.4 `api/` — REST
 

@@ -1,0 +1,4 @@
+{# htmx response for the tracker: the table, plus the KPI tiles swapped
+   out-of-band so their counts follow the same filters. #}
+{% include "_tracker_table.html" %}
+{% with oob = true %}{% include "_dashboard.html" %}{% endwith %}
