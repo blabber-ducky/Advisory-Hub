@@ -1456,6 +1456,33 @@ what Advanced's `object_type` field already allows; no new UI for it.
 
 ---
 
+## D-053 — Zip imports: streamed upload, worker-side import, the row is the job
+
+**Date**: 2026-12-08. **On request**: import a `.zip` (up to 1 GB) of
+`.eml`/`.msg` files alongside the existing per-file upload.
+
+| Decision | Why |
+|---|---|
+| The request body is the raw zip, streamed to `PROCESSING_PATH/.zip-uploads/` | Multipart parsing spools the file into `/tmp` first, and in production `/tmp` is a 512 MB tmpfs: a 1 GB file can't fit. Streaming also never holds the file in memory (the app's limit is 1 GB) and gives the browser real upload progress. `processing/` is already a data volume both app and worker mount |
+| Imported by the worker, not in the request | ~5,000 emails/hour means a 1 GB zip can take an hour or more, far beyond any sane request timeout |
+| A worker **thread** polling `zip_import` rows, not an RQ job | One RQ worker serves every queue; an hour-long job would hold up every queued VirusTotal check behind it. RQ's default job timeout (180 s) would also need overriding per job. The thread pattern matches the inbox, enrichment and mailbox pollers |
+| Progress committed per entry; `heartbeat_at` + takeover after 10 min | A restart resumes the import instead of starting over or leaving it `RUNNING` forever. Works with more than one worker (`SKIP LOCKED`), not just "reset on start-up" |
+| Each email goes through the inbox (deposit → claim → `_process_one`) | Same trail, dedupe, `failed/` sidecars and uploader attribution as a single upload, with no second ingest path to keep in step (CLAUDE.md §2.2) |
+| Per-import claim folder `processing/zip-<id>/` | The worker's usual claim folder is shared with the inbox poller in the same process. Its orphan sweep would grab an email the import thread is mid-way through |
+| The zip is deleted on `DONE`, kept on `FAILED` | The originals that matter are the emails, kept in `archive/` and the blob store. The zip is transport. Keeping a failed one makes Retry possible; Discard removes it |
+| Caps on bytes read, not declared sizes; nested archives not expanded | Zip bombs and lying headers. No recursion means no recursion bugs |
+| Web + CLI; no REST endpoint | Same as the tracker import (D-042). The CLI covers files too big to push through a browser/proxy comfortably |
+
+**Considered and rejected**: extracting the whole zip into the inbox and
+letting the poller ingest it (fast to write, but no per-zip result, and a
+crash mid-extraction leaves a half-extracted batch with no record of what
+was done); running the import inside the upload request (timeouts);
+an RQ job (above).
+
+**Not done**: cancelling a running import; a REST endpoint; nested zips.
+
+---
+
 ## Open decisions
 
 Tracked in `CLAUDE.md` §5 until resolved. When one is answered, record it here as

@@ -142,6 +142,16 @@ class IocType(StrEnum):
     OTHER = "OTHER"
 
 
+class ZipImportStatus(StrEnum):
+    """A zip of emails uploaded from the tracker (D-053)."""
+
+    QUEUED = "QUEUED"  # stored, waiting for the worker
+    RUNNING = "RUNNING"  # the worker is ingesting its emails
+    DONE = "DONE"  # every entry handled; the zip has been deleted
+    FAILED = "FAILED"  # stopped early; the zip is kept so it can be retried
+    DISCARDED = "DISCARDED"  # an analyst gave up on a failed one; zip deleted
+
+
 class TtpKind(StrEnum):
     THREAT_ACTOR = "THREAT_ACTOR"
     MALWARE_FAMILY = "MALWARE_FAMILY"

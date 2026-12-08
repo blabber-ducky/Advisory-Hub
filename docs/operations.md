@@ -57,6 +57,7 @@ stack itself only speaks HTTP; see §7.
 | `list-users` | List accounts and roles |
 | `check` | Verify database, blob volume, inbox, and schema |
 | `duplicates` | Read-only. Lists advisories stored more than once — copies of one email (same Message-ID) or re-sends (same reference + identical PDF), grouped, oldest first (the one the import gates keep now), with each copy's status and comment count. Changes nothing: pick the copy to keep, carry over any status/comments, and close the others (e.g. as Not applicable with a comment naming the kept one). See ingestion.md §4 |
+| `import-zip PATH [--now]` | Queue a `.zip` of `.eml`/`.msg` files for the worker, the same import as the tracker's upload. The file is copied, never moved. `--now` runs it in this process and prints the outcome. For a large zip, skip the browser and proxy: copy it to `./data/processing/` on the host (not `/tmp` in the container, a 512 MB tmpfs), then `docker compose exec worker python -m advisory_hub.cli import-zip /data/processing/batch.zip`, and delete your copy afterwards |
 | `status-export [-o file.csv]` | Write every advisory's status + history as an importable CSV — the same file the daily job writes. Default: into `STATUS_EXPORT_DIR` as `status-export-<date>.csv` |
 | `tracker-to-csv <file.xlsx> [-o out.csv]` | Convert the manual tracker workbook into the editable import CSV (status + comment per advisory). No database needed. See architecture.md §3.3.3 |
 
@@ -103,7 +104,7 @@ so backing up and restoring is a file operation on one directory (§4).
 | `./data/failed` | `/data/failed` | Failed ingests + `.error.json` sidecars | **Yes** |
 | `./data/redisdata` | `redis:/data` | Job queue (AOF/RDB) | Optional — queued jobs only |
 | `./data/inbox` | `/data/inbox` | Watched inbox (unless `INBOX_HOST_PATH` is set) | No — transient |
-| `./data/processing` | `/data/processing` | Worker claim area | No — transient |
+| `./data/processing` | `/data/processing` | Worker claim area; uploaded zips waiting to be imported (`.zip-uploads/`, deleted once done) | No — transient |
 | `./data/certs` | `app` only: `/data/certs` | HTTPS certificate + key when `HTTPS_ENABLED=true` (§7) | **Yes** for a provided certificate (a generated one is simply remade) |
 | `./data/exports` | `/data/exports` | Daily status-export CSVs, kept 30 days (§4) | **Yes** — and copy the latest off the host too |
 
@@ -152,6 +153,11 @@ Every variable belongs in `.env.example` with a dummy value and a comment.
 | `INBOX_POLL_SECONDS` | no | Default `30` |
 | `UPLOAD_MAX_BYTES` | no | Default `52428800` (50 MB) — per-file cap for `.eml`/`.msg` uploaded from the tracker page ("Upload email") |
 | `UPLOAD_MAX_FILES` | no | Default `20` — files per upload from the tracker page |
+| `ZIP_UPLOAD_MAX_BYTES` | no | Default `1073741824` (1 GiB) — largest `.zip` of emails accepted from the tracker page or `import-zip` (ingestion.md §16). A proxy in front must allow a request body this big (§7) |
+| `ZIP_MAX_ENTRIES` | no | Default `50000` — entries per zip, refused at upload |
+| `ZIP_MAX_UNCOMPRESSED_BYTES` | no | Default `8589934592` (8 GiB) — total bytes one zip may expand to. The import stops past it |
+| `ZIP_MAX_RATIO` | no | Default `100` — an entry over 1 MB expanding more than this many times its compressed size is skipped as a likely zip bomb |
+| `ZIP_IMPORT_POLL_SECONDS` | no | Default `5` — how often the worker looks for queued zip imports |
 | `NVD_API_KEY` | recommended | Raises the rate limit from 5 → 50 requests per 30s. **Overridden by an admin-panel-configured key** (`/admin`, ADMIN role) if one is set — see docs/decisions.md D-031. Either way works; the admin panel takes effect immediately, no restart. |
 | `NVD_ENABLED` | no | Default `true`; `false` for air-gapped operation. Also overridable per D-031 — disabling from `/admin` wins over this. |
 | `VT_API_KEY` | no | VirusTotal API key for the analyst-triggered "Check on VirusTotal" IOC action. Same admin-panel override as `NVD_API_KEY`. Unset (both here and in the admin panel): the button/endpoint still exists, but returns a clear "not configured" error (`502`) rather than being hidden. |
@@ -324,6 +330,21 @@ ready. Nothing deletes them automatically.
 5. If it was ingested before, dedupe skipped it by design — search by
    `Message-ID` to find the existing advisory.
 
+### A zip import is stuck or stopped
+
+| Panel shows | Do |
+|---|---|
+| "Waiting for the worker" for more than a few seconds | The worker isn't polling. `docker compose logs worker \| grep zip_import`; look for `Exception in thread zip-import-poller`. `docker compose restart worker` |
+| "Importing" but the % hasn't moved for 10+ minutes | Its worker died mid-import. Another poll takes it over after 10 minutes and resumes. If it doesn't, restart the worker |
+| "Stopped" + "expands past the … limit" | Raise `ZIP_MAX_UNCOMPRESSED_BYTES` if the zip is genuine, restart app + worker, then **Retry**. Or split the zip |
+| "Stopped" + another error | Fix the cause (often disk space: `df -h ./data`), then **Retry**. It resumes where it stopped |
+| Upload refused "Not enough disk space" | The zip needs its own size free under `./data/processing`, then about twice the uncompressed size again in `archive/` + `blobs/` as it's ingested |
+| Upload fails at 100% or with a 413 | A proxy's request-body limit (§7 (b)). The app itself has none beyond `ZIP_UPLOAD_MAX_BYTES` |
+
+Failed zips are kept in `./data/processing/.zip-uploads/` until retried
+to completion or discarded. **Discard** deletes the file; emails already
+ingested from it stay.
+
 ### PDF text extraction failed
 
 Check `advisory_attachment.extraction_method` and `extraction_error`.
@@ -486,6 +507,7 @@ verify the boundary, are in [deployment.md](deployment.md) §1.
 | `TRUSTED_PROXY_IPS` = the proxy's own address(es) | Terminate TLS; forward `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` |
 | `SESSION_COOKIE_SECURE=true` (forced in production) | Serve users over HTTPS only |
 | Firewall `APP_PORT` to the proxy only | HSTS, HTTP → HTTPS redirect, certificate renewal |
+| `ZIP_UPLOAD_MAX_BYTES` (1 GiB) | Allow request bodies that large on `POST /inbox/upload-zip` (e.g. nginx `client_max_body_size 1100m`, plus a body/read timeout of several minutes); otherwise zip uploads fail with 413 or a reset |
 
 ## 8. Images and publishing
 

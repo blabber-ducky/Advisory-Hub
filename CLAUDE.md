@@ -131,6 +131,44 @@ data/                        # all persistent data, ./data/<volume> (git- and do
 
 Newest first. Update this when work lands.
 
+### 2026-12-08 — Zip imports: a .zip of emails, up to 1 GB (D-053)
+- **On request.** The tracker's **Upload email** picker now also takes a
+  `.zip` of `.eml`/`.msg` files; CLI `import-zip PATH [--now]` queues
+  one from disk. ingestion.md §16, operations.md (settings, runbook,
+  proxy body size), data-model.md (`zip_import`).
+- **Upload**: the browser streams the zip as the raw request body
+  (`POST /inbox/upload-zip`), with a progress bar, to
+  `PROCESSING_PATH/.zip-uploads/` — not multipart, which would spool
+  into the 512 MB `/tmp` tmpfs. Checked (size, disk space, central
+  directory, entry count, has emails) before it's accepted.
+- **Import**: a new worker thread (`zip-import-poller`) claims
+  `zip_import` rows (`SKIP LOCKED`) and sends each email through the
+  normal deposit → claim → `_process_one` path: dedupe, `failed/`, uploader
+  attribution unchanged. Progress committed per entry; a RUNNING import
+  with a heartbeat over 10 min old is taken over and resumed. Zip deleted
+  on DONE, kept on FAILED for Retry / Discard. A live status panel polls
+  every 3 s and refreshes the tracker when done. Finished imports collapse
+  to one line.
+- **Untrusted input**: nothing extracted to a zip-supplied path; caps on
+  bytes actually decompressed (per entry, whole zip, expansion ratio);
+  nested archives and encrypted entries skipped with the reason listed.
+- **Found while building**: the inbox poller's orphan sweep and an import
+  thread in the same process would have shared a claim folder. Each
+  import now claims into `processing/zip-<id>/`.
+- New settings `ZIP_UPLOAD_MAX_BYTES` (1 GiB), `ZIP_MAX_ENTRIES`,
+  `ZIP_MAX_UNCOMPRESSED_BYTES`, `ZIP_MAX_RATIO`, `ZIP_IMPORT_POLL_SECONDS`.
+  Migration `e5f6a7b8c9d0` (enum + `DROP TYPE` in downgrade).
+- **Verified**: 21 new tests (`tests/test_zip_import.py`); 914 passing,
+  ruff/mypy clean; migration up/down/up, `alembic check` no drift. Real
+  production stack on disk: a 1.05 GB zip uploaded over HTTPS in ~2 s
+  with the app at 131 MB peak process memory; 1,000 emails imported in
+  26 s (synthetic, no PDFs), worker at 159 MB peak; zip deleted, all
+  archived. Killed the worker at entry 254 of 1,002: it resumed and
+  ended with exactly 1,000 advisories (the in-flight one a recognised
+  duplicate). Headless Chromium: zip panel went Uploading → Waiting →
+  Importing → Done and the tiles refreshed by themselves. Not tested:
+  a real WAF's body-size limit; real advisories with PDFs at this volume.
+
 ### 2026-12-07 — IOC group counters: Domains, URLs, Hashes, IPs
 - **On request.** One definition, `core/services/ioc_groups.py`
   (Hashes = MD5/SHA1/SHA256, IPs = IPv4/IPv6; other kinds are in no group).

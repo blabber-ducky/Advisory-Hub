@@ -119,6 +119,9 @@ swaps. No Node build step, one deployable, one language.
   sweep — the same function the poller and `advisory-hub watch` call, safe
   to run concurrently since `Inbox.claim()`'s atomic rename means only one
   caller ever wins a given file.
+  The same picker accepts a `.zip` of emails (≤ `ZIP_UPLOAD_MAX_BYTES`,
+  1 GB): streamed to the server and imported by the worker in the
+  background, with a live status panel (ingestion.md §16, D-053).
   An "Upload email" button (ANALYST+, `POST /inbox/upload`) takes one or
   more `.eml`/`.msg` files (≤ `UPLOAD_MAX_FILES` per upload, each
   ≤ `UPLOAD_MAX_BYTES`) and runs `ingest.pipeline.ingest_uploads()`: every

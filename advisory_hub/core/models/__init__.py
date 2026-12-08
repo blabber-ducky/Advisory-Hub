@@ -30,6 +30,7 @@ from .inventory import (
 )
 from .system import MailboxSyncState, SystemIntegration
 from .user import ApiToken, AuditLog, Session, User
+from .zip_import import ZipImport
 
 __all__ = [
     "Advisory",
@@ -62,4 +63,5 @@ __all__ = [
     "SystemIntegration",
     "User",
     "VendorAlias",
+    "ZipImport",
 ]

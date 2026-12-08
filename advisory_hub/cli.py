@@ -344,6 +344,44 @@ def cmd_status_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_import_zip(args: argparse.Namespace) -> int:
+    """Queue a zip of .eml/.msg files for the worker — the same import as
+    the tracker's Upload button, without pushing 1 GB through a browser and
+    any proxy in front of the app. `--now` runs it in this process instead
+    and prints the outcome."""
+    from pathlib import Path
+
+    from .core.models.enums import ZipImportStatus
+    from .core.services import zip_imports
+    from .ingest.zip_import import ZipRejectedError, queue_local_zip, run_import
+
+    try:
+        row = queue_local_zip(Path(args.path), actor=Actor.system("cli"))
+    except ZipRejectedError as exc:
+        print(f"Rejected: {exc}", file=sys.stderr)
+        return 1
+    print(f"Queued {row.filename}: {row.entry_count} entries (import {row.id}).")
+    if not args.now:
+        print("The worker will ingest it; progress shows on the tracker page.")
+        return 0
+
+    with session_scope() as db:
+        claimed = zip_imports.claim_next(db)
+        if claimed is None or claimed.id != row.id:
+            print("The worker took another import first; this one stays queued.")
+            return 0
+    run_import(row.id)
+    with session_scope() as db:
+        done = zip_imports.get(db, row.id)
+        print(
+            f"{done.status.value}: {done.ingested} ingested, {done.duplicates} already ingested, "
+            f"{done.failed} failed, {done.skipped} skipped."
+        )
+        if done.error:
+            print(done.error, file=sys.stderr)
+        return 0 if done.status is ZipImportStatus.DONE else 1
+
+
 def cmd_check(_args: argparse.Namespace) -> int:
     from .core.storage.blobs import FilesystemBlobStore
 
@@ -423,6 +461,11 @@ def main() -> int:
     p = sub.add_parser("status-export", help="Export every advisory's status as an importable CSV")
     p.add_argument("-o", "--output", help="File to write (default: STATUS_EXPORT_DIR)")
     p.set_defaults(func=cmd_status_export)
+
+    p = sub.add_parser("import-zip", help="Import a .zip of .eml/.msg files")
+    p.add_argument("path", help="The .zip file (copied; the original is left alone)")
+    p.add_argument("--now", action="store_true", help="Run it here instead of in the worker")
+    p.set_defaults(func=cmd_import_zip)
 
     p = sub.add_parser("check", help="Verify database, storage, and configuration")
     p.set_defaults(func=cmd_check)

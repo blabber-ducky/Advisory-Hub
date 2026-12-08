@@ -406,6 +406,24 @@ Seeded, then extended by admins as mismatches surface.
 | `affected_device_count` | int nullable | |
 | `error` | text nullable | |
 
+### `zip_import`
+
+A `.zip` of emails uploaded for import (D-053, ingestion.md §16). The row is
+the job the worker claims.
+
+| Column | Type | Notes |
+|---|---|---|
+| `filename` | text | As uploaded, display only. The file on disk is `PROCESSING_PATH/.zip-uploads/<id>.zip` |
+| `size_bytes` / `entry_count` | bigint / int | Entry count from the central directory, including folders and non-email files |
+| `status` | enum `zipimportstatus_enum` | `QUEUED`, `RUNNING`, `DONE` (zip deleted), `FAILED` (zip kept for Retry), `DISCARDED` |
+| `next_entry` | int | Resume point: index of the next central-directory entry |
+| `uncompressed_bytes` | bigint | Bytes actually decompressed so far, against `ZIP_MAX_UNCOMPRESSED_BYTES` |
+| `ingested` / `duplicates` / `failed` / `queued` / `skipped` | int | Outcome counts. `queued` = taken by the inbox poller instead |
+| `problems` | jsonb | `[{"entry", "reason"}]` for skipped/failed entries, first 500 kept |
+| `error` | text nullable | Why the whole import stopped |
+| `created_by_id` / `created_by_label` / `created_by_ip` | fk → user / varchar / inet | The uploader. Each advisory's ingest audit entry names them |
+| `started_at` / `heartbeat_at` / `finished_at` | timestamptz | A `RUNNING` row with a heartbeat over 10 minutes old is taken over and resumed |
+
 ### `scan_match`
 
 | Column | Type | Notes |

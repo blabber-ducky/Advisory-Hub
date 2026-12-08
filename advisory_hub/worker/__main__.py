@@ -58,6 +58,7 @@ def main() -> int:
     _start_inventory_sync_poller()
     _start_status_export_poller()
     _start_mailbox_poller()
+    _start_zip_import_poller()
 
     worker = Worker(queues, connection=connection)
     worker.work(with_scheduler=True)
@@ -84,7 +85,7 @@ def _preload_poller_dependencies() -> None:
         status_export,
     )
     from ..db import session_scope  # noqa: F401
-    from ..ingest import pipeline  # noqa: F401
+    from ..ingest import pipeline, zip_import  # noqa: F401
     from ..inventory import api_client  # noqa: F401
 
 
@@ -112,6 +113,33 @@ def _start_inbox_poller() -> None:
             time.sleep(settings.inbox_poll_seconds)
 
     thread = threading.Thread(target=_loop, name="inbox-poller", daemon=True)
+    thread.start()
+
+
+def _start_zip_import_poller() -> None:
+    """Ingest zips uploaded from the tracker, one at a time (D-053).
+
+    A thread, not an RQ job: one import can run for a long time, and an RQ
+    job would hold up every queued VirusTotal check behind it (one RQ
+    worker serves every queue). The `zip_import` row is the job — claimed
+    with SKIP LOCKED and resumed after a crash — so nothing is lost if this
+    process dies mid-import.
+    """
+    import threading
+    import time
+
+    def _loop() -> None:
+        while True:
+            try:
+                from ..ingest.zip_import import run_pending
+
+                while run_pending():  # drain the queue before sleeping
+                    pass
+            except Exception:
+                log.exception("zip_import.poll_failed")
+            time.sleep(settings.zip_import_poll_seconds)
+
+    thread = threading.Thread(target=_loop, name="zip-import-poller", daemon=True)
     thread.start()
 
 

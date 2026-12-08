@@ -9,9 +9,9 @@
     {# The label is the button; choosing files submits straight away. #}
     <form hx-post="/inbox/upload" hx-encoding="multipart/form-data" hx-target="#upload-result"
           hx-indicator="#upload-indicator" hx-on::after-request="this.reset()" style="margin:0">
-      <label class="upload-button" title="Ingest .eml or .msg files, the same as an inbox drop">
-        <input type="file" name="files" accept=".eml,.msg" multiple
-               onchange="if (this.files.length) this.form.requestSubmit()">
+      <label class="upload-button" title="Ingest .eml or .msg files, the same as an inbox drop — or a .zip of them (up to {{ (zip_max_bytes / 1073741824) | round(1) }} GB), imported in the background">
+        <input type="file" name="files" accept=".eml,.msg,.zip" multiple
+               onchange="if (this.files.length) window.ahUpload(this)">
         Upload email
         <span id="upload-indicator" class="htmx-indicator">&hellip;</span>
       </label>
@@ -27,6 +27,11 @@
 </div>
 
 <div id="upload-result"></div>
+
+{# Zip imports in flight, and any finished in the last day (D-053). #}
+<div id="zip-imports">
+  {% for z in zip_imports %}{% include "_zip_import.html" %}{% endfor %}
+</div>
 
 {% if inbox_scan_result %}
 <div class="notice">
@@ -136,6 +141,77 @@
 {% endif %}
 
 {% include "_tracker_table.html" %}
+
+{% if can_scan_inbox %}
+<script>
+  // Upload: .eml/.msg go through the normal form (processed in the request);
+  // each .zip is streamed as the raw request body — with a progress bar —
+  // and then imported by the worker, its panel polling until it's done.
+  (function () {
+    var ZIP_MAX = {{ zip_max_bytes }};
+    var uploading = 0;
+    function esc(s) { var d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
+    function uploadZip(file) {
+      var box = document.createElement("div");
+      box.className = "zip-import";
+      box.innerHTML = '<div class="zip-import-head"><strong>' + esc(file.name) + '</strong>' +
+        '<span class="muted">Uploading&hellip; <span data-pct>0</span>%</span></div>' +
+        '<progress max="100" value="0" aria-label="Upload progress"></progress>';
+      document.getElementById("zip-imports").prepend(box);
+      if (file.size > ZIP_MAX) {
+        box.outerHTML = '<div class="error" role="alert">' + esc(file.name) + ': larger than ' +
+          (ZIP_MAX / 1073741824).toFixed(1) + ' GB.</div>';
+        return;
+      }
+      var xhr = new XMLHttpRequest();
+      xhr.open("POST", "/inbox/upload-zip?filename=" + encodeURIComponent(file.name));
+      xhr.setRequestHeader("Content-Type", "application/zip");
+      xhr.upload.onprogress = function (e) {
+        if (!e.lengthComputable) return;
+        var pct = Math.floor(e.loaded / e.total * 100);
+        box.querySelector("progress").value = pct;
+        box.querySelector("[data-pct]").textContent = pct;
+      };
+      function done(html) {
+        uploading--;
+        var tmp = document.createElement("div");
+        tmp.innerHTML = html;
+        var panel = tmp.firstElementChild || tmp;
+        box.replaceWith(panel);
+        htmx.process(panel);
+      }
+      xhr.onload = function () {
+        done(xhr.status === 401 || xhr.status === 403
+          ? '<div class="error" role="alert">' + esc(file.name) + ': not allowed — sign in again.</div>'
+          : xhr.responseText);
+      };
+      xhr.onerror = function () {
+        done('<div class="error" role="alert">' + esc(file.name) +
+          ': the upload was interrupted. Check the connection and try again.</div>');
+      };
+      uploading++;
+      xhr.send(file);
+    }
+    window.addEventListener("beforeunload", function (e) {
+      if (uploading) { e.preventDefault(); e.returnValue = ""; }
+    });
+    window.ahUpload = function (input) {
+      var files = Array.prototype.slice.call(input.files);
+      var zips = files.filter(function (f) { return /\.zip$/i.test(f.name); });
+      var emails = files.filter(function (f) { return !/\.zip$/i.test(f.name); });
+      zips.forEach(uploadZip);
+      if (emails.length) {
+        var dt = new DataTransfer();
+        emails.forEach(function (f) { dt.items.add(f); });
+        input.files = dt.files;
+        input.form.requestSubmit();
+      } else {
+        input.value = "";
+      }
+    };
+  })();
+</script>
+{% endif %}
 
 {% if can_bulk %}
 <script>

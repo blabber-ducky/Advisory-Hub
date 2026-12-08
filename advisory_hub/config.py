@@ -37,6 +37,18 @@ class Settings(BaseSettings):
     #: Caps for .eml/.msg files uploaded from the tracker page (per file / per upload).
     upload_max_bytes: int = 52_428_800  # 50 MB
     upload_max_files: int = 20
+    #: Zips of .eml/.msg files uploaded from the tracker (D-053). The zip is
+    #: untrusted: every cap is enforced on bytes actually read, never on the
+    #: sizes the zip claims for itself. Each email inside is also capped at
+    #: upload_max_bytes.
+    zip_upload_max_bytes: int = 1_073_741_824  # 1 GiB, the uploaded file
+    zip_max_entries: int = 50_000
+    zip_max_uncompressed_bytes: int = 8_589_934_592  # 8 GiB across every entry
+    #: An entry over 1 MB expanding more than this many times its compressed
+    #: size is refused as a likely zip bomb. Real emails with PDFs barely
+    #: compress (~1.1-3x); text-heavy ones rarely pass 20x.
+    zip_max_ratio: int = 100
+    zip_import_poll_seconds: int = 5
     pdf_max_bytes: int = 52_428_800
     pdf_max_pages: int = 500
     pdf_timeout_seconds: int = 120

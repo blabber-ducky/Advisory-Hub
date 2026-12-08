@@ -31,6 +31,7 @@ from ..core.services import scan as scan_svc
 from ..core.services import sources as sources_svc
 from ..core.services import tickets as tickets_svc
 from ..core.services import vt_lookup as vt_svc
+from ..core.services import zip_imports as zip_svc
 from ..core.services.auth import PermissionDeniedError, Principal
 from ..core.services.ioc_groups import ioc_group
 from ..core.storage.blobs import FilesystemBlobStore
@@ -85,6 +86,10 @@ def index(request: Request, db: DbSession = Depends(db_session)) -> object:
             "bulk_sources": sources_svc.assignable_sources(db),
             "bulk_statuses": [st for st in AdvisoryStatus if st is not AdvisoryStatus.NEW],
             "ack_channels": list(AckChannel),
+            "zip_imports": zip_svc.recent(db)
+            if principal.user is not None and principal.user.role.satisfies(Role.ANALYST)
+            else [],
+            "zip_max_bytes": settings.zip_upload_max_bytes,
         }
     )
 
@@ -159,6 +164,89 @@ async def upload_messages(
     ]
     context = {"rows": rows, "sources": sources_svc.assignable_sources(db)}
     return templates.TemplateResponse(request, "_upload_result.html", context)
+
+
+@router.post("/inbox/upload-zip", response_class=HTMLResponse)
+async def upload_zip(
+    request: Request,
+    principal: Principal = Depends(_require_web_principal),
+) -> HTMLResponse:
+    """A zip of .eml/.msg files (up to ZIP_UPLOAD_MAX_BYTES, 1 GB by
+    default). The request body *is* the zip — not multipart — so it streams
+    straight to a data volume instead of being spooled into /tmp first.
+    The worker ingests it in the background (D-053); this returns the
+    import's status panel, which polls itself until done."""
+    try:
+        principal.require_role(Role.ANALYST)
+    except PermissionDeniedError:
+        raise HTTPException(status_code=403, detail="Insufficient role") from None
+
+    from ..ingest.zip_import import ZipRejectedError, receive_zip
+
+    filename = request.query_params.get("filename", "").strip() or "upload.zip"
+    raw_length = request.headers.get("content-length")
+    declared = int(raw_length) if raw_length and raw_length.isdigit() else None
+    actor = principal.to_actor(request.client.host if request.client else None)
+    try:
+        row = await receive_zip(
+            request.stream(), filename=filename, declared_length=declared, actor=actor
+        )
+    except ZipRejectedError as exc:
+        return templates.TemplateResponse(
+            request, "_upload_result.html", {"error": f"{filename}: {exc}"}, status_code=400
+        )
+    return templates.TemplateResponse(request, "_zip_import.html", {"z": row})
+
+
+@router.get("/inbox/zip-imports/{import_id}", response_class=HTMLResponse)
+def zip_import_status(
+    import_id: uuid.UUID,
+    request: Request,
+    db: DbSession = Depends(db_session),
+    principal: Principal = Depends(_require_web_principal),
+) -> HTMLResponse:
+    """The status panel, polled every few seconds while the import runs.
+    The first response after it finishes also tells the page to refresh the
+    tracker table and tiles, which now include the new advisories."""
+    try:
+        principal.require_role(Role.ANALYST)
+        row = zip_svc.get(db, import_id)
+    except PermissionDeniedError:
+        raise HTTPException(status_code=403, detail="Insufficient role") from None
+    except zip_svc.ZipImportNotFoundError:
+        raise HTTPException(status_code=404, detail="Import not found") from None
+    response = templates.TemplateResponse(request, "_zip_import.html", {"z": row})
+    if not row.is_active:
+        response.headers["HX-Trigger"] = "tracker-refresh"
+    return response
+
+
+@router.post("/inbox/zip-imports/{import_id}/{action}", response_class=HTMLResponse)
+def zip_import_action(
+    import_id: uuid.UUID,
+    action: str,
+    request: Request,
+    db: DbSession = Depends(db_session),
+    principal: Principal = Depends(_require_web_principal),
+) -> HTMLResponse:
+    """Retry (resume) or discard a failed import."""
+    handlers = {"retry": zip_svc.retry, "discard": zip_svc.discard}
+    if action not in handlers:
+        raise HTTPException(status_code=404)
+    ip = request.client.host if request.client else None
+    error = None
+    # Every refusal below is raised before anything is written.
+    try:
+        row = handlers[action](db, principal, import_id, ip)
+        db.commit()
+    except PermissionDeniedError:
+        raise HTTPException(status_code=403, detail="Insufficient role") from None
+    except zip_svc.ZipImportNotFoundError:
+        raise HTTPException(status_code=404, detail="Import not found") from None
+    except zip_svc.ZipImportStateError as exc:
+        # Raised before anything is written: nothing to roll back.
+        row, error = zip_svc.get(db, import_id), str(exc)
+    return templates.TemplateResponse(request, "_zip_import.html", {"z": row, "error": error})
 
 
 def _inbox_scan_result(request: Request) -> dict[str, int] | None:

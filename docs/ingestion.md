@@ -586,3 +586,72 @@ Since parser v3 a re-parse also:
 
 To refile advisories that landed under `UNKNOWN` before reference detection:
 `reparse --parser-version-below 3`.
+
+
+## 16. Zip imports (D-053)
+
+For backfills and bulk catch-up: a `.zip` of `.eml`/`.msg` files, up to
+1 GB, uploaded from the tracker's **Upload email** button (the same picker
+accepts `.zip`) or queued with `advisory-hub import-zip`. Each email inside
+goes through exactly the same pipeline as a single upload: deposited into
+the inbox, claimed, parsed (PDFs in the sandbox), duplicate-checked,
+archived or moved to `failed/`, attributed to the uploader in the audit log.
+
+### Flow
+
+| Step | Where | What happens |
+|---|---|---|
+| 1. Upload | browser → `POST /inbox/upload-zip?filename=…` | The request body **is** the zip, not multipart. It's streamed to `PROCESSING_PATH/.zip-uploads/<id>.part`, on a data volume, never `/tmp` (a 512 MB tmpfs in production) and never held in memory. The browser shows upload progress |
+| 2. Accept or refuse | app | Size cap, free-disk check, the central directory is readable, the entry count is within the cap, and it holds at least one `.eml`/`.msg`. Refused → the file is deleted and the reason shown. Accepted → renamed `<id>.zip`, a `zip_import` row `QUEUED`, audit `zip_import.uploaded` |
+| 3. Import | worker, `zip-import-poller` thread | Claims the oldest queued import (`SKIP LOCKED`) and works through it entry by entry, committing progress after each one. Claims into its own `processing/zip-<id>/` folder |
+| 4. Finish | worker | `DONE`: the zip is deleted (every email is now in `archive/` or `failed/` and the blob store). `FAILED`: the zip is kept, and **Retry** resumes from the entry it stopped at |
+| 5. Watch | tracker page | A panel per import, polling every 3 s: progress, counts, and a list of entries not ingested with the reason for each. The table and tiles refresh when it finishes |
+
+### What happens to each entry
+
+| Entry | Outcome |
+|---|---|
+| Folder, `__MACOSX/…`, `._*`, `.DS_Store`, `Thumbs.db` | Ignored, not counted |
+| `.eml` / `.msg` | Ingested / already ingested (duplicate gate, §4) / failed (moved to `failed/` with a sidecar) |
+| Taken by the inbox poller before the import could claim it | Counted "handed to the inbox poller". The poller ingests it |
+| Nested archive (`.zip`, `.7z`, `.rar`, `.tar`, `.gz`, …) | Skipped, "not expanded; upload it separately" |
+| Anything else (`.pdf`, `.txt`, …) | Skipped, "not an email file" |
+| Encrypted (password-protected zip) | Skipped |
+| Over `UPLOAD_MAX_BYTES` (declared, or found while reading) | Skipped |
+| Over 1 MB and expanding > `ZIP_MAX_RATIO`× its compressed size | Skipped as a likely zip bomb |
+| Empty or unreadable (bad CRC, unsupported compression) | Skipped |
+| The whole zip passes `ZIP_MAX_UNCOMPRESSED_BYTES` | **The import stops**, `FAILED`. Already ingested emails stay |
+
+### Safety (the zip is untrusted input, CLAUDE.md §2.3)
+
+- Nothing is extracted to a path from the zip. Each email is read into
+  memory, capped, and deposited under a sanitised basename
+  (`safe_message_name`). `../../etc/x.eml` becomes `x.eml` in the inbox.
+- Caps are checked against bytes actually decompressed, in 1 MB chunks,
+  not against the sizes the zip claims. `classify()` also refuses
+  declared oversize entries before reading anything.
+- Nested archives are never expanded, so there's no recursion.
+- Email and PDF parsing stay where they always were: the PDF sandbox
+  subprocess (§6). Decompression itself is `zipfile` in the worker,
+  bounded by the caps above.
+
+### Resuming
+
+`zip_import.next_entry` is committed after every entry, and the worker
+updates `heartbeat_at` as it goes.
+
+- **Worker restarted mid-import**: after 10 minutes without a heartbeat
+  (`zip_imports.STALE_AFTER`), the next worker to poll takes the import
+  over and carries on from `next_entry`. An email that was claimed but not
+  finished is completed from its claim folder first. At worst one email is
+  processed twice, and the duplicate gate makes that harmless.
+- **Unexpected error** (disk full, database gone): the import is marked
+  `FAILED` with the error instead of being retried in a loop. **Retry**
+  resumes it; **Discard** deletes the stored zip.
+
+### Throughput
+
+Measured on the dev corpus, one advisory takes ~0.2 s, so roughly
+5,000 emails an hour. The import runs on its own thread, so it doesn't
+hold up VirusTotal checks or other RQ jobs. Imports run one at a time per
+worker.

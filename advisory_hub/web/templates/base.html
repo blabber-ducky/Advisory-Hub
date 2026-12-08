@@ -152,6 +152,22 @@
       border: 1px solid var(--danger); color: var(--danger);
       padding: .6rem .8rem; border-radius: 7px; font-size: .9rem; margin-bottom: 1rem;
     }
+    .zip-import {
+      margin-bottom: .8rem; padding: .7rem .9rem; border: 1px solid var(--border);
+      border-radius: 10px; background: var(--surface);
+    }
+    .zip-import-head { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+    .zip-import progress { width: 100%; margin-top: .5rem; accent-color: var(--brand); }
+    .zip-import-counts { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: .4rem; font-size: .85rem; }
+    .zip-import-counts .tone-critical { color: var(--status-critical); }
+    .zip-import details { margin-top: .5rem; font-size: .85rem; }
+    .zip-import .error, .zip-import .button-row { margin-top: .5rem; }
+    .zip-import.compact {
+      display: flex; flex-wrap: wrap; gap: .3rem 1rem; align-items: center;
+      padding: .4rem .9rem; margin-bottom: .4rem; font-size: .85rem;
+    }
+    .zip-import.compact .zip-import-counts, .zip-import.compact details { margin-top: 0; }
+    .zip-import.compact details[open] { flex-basis: 100%; }
     .notice {
       border-left: 3px solid var(--brand); padding: .5rem 0 .5rem .9rem;
       margin: 1rem 0; color: var(--muted); font-size: .92rem;
