@@ -131,6 +131,30 @@ data/                        # all persistent data, ./data/<volume> (git- and do
 
 Newest first. Update this when work lands.
 
+### 2026-12-08 — Bug fix: IOCs missed in newer advisory layouts (D-054)
+- **Reported**: DOH-2026861 and DOH-2026841 list IOCs, none extracted.
+  Measured across the test deployment: 35 of 66 advisories with an IOC
+  section had none; 23 wrongly (the rest genuinely publish none).
+- **Causes**: (1) mixed-case headings (`Indicators of Compromise (IOCs):`)
+  weren't sections; (2) the newer table layouts (numbered, type-first,
+  one column per type, wrapped cells) don't match the `value Type` line
+  form; (3) labels like `SHA-256` / `URLs` split the IOC section.
+- **Fix**: IOC headings in any case; type labels folded back, mixed-case
+  labels (`Affected Platforms:`) end the section; indicators read by shape
+  from PDF IOC tables and the section's text (`extractors.classify_value`,
+  `extract_iocs_from_tables`, `extract_iocs_by_shape`); `[://]` refanged.
+  Classifier's "IOC section present" now needs ≥1 indicator. Re-parse keeps
+  analyst-set IOC remediation status (it silently dropped it before) and
+  compares IOC sets, not counts. `PARSER_VERSION` 3 → 4.
+- **Verified**: 43 new tests (`tests/test_ioc_layouts.py`, synthetic values
+  in the real layouts); 962 passing, ruff/mypy clean. Whole test-deployment
+  archive before → after: 591 → 928 IOCs, 34 → 57 advisories, all 23 fixed,
+  counts match the reports' own stated totals (861: 68; 841: 18; 853: 48).
+  9 values dropped, each an old mistake (fragments of longer values).
+  10 type changes to THREAT_LANDSCAPE, 1 to OTHER (listed in D-054).
+- **Not done**: CIDR ranges, IPv6, package/process/file names; the
+  deployment isn't re-parsed yet (needs `reparse --parser-version-below 4`).
+
 ### 2026-12-08 — Bug fix: ingests failed with "cannot contain NUL (0x00) bytes"
 - **Reported**: many ingests failed with `PERSIST: DataError … PostgreSQL
   text fields cannot contain NUL (0x00) bytes`. In the test deployment,

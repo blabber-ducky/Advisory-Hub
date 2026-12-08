@@ -272,6 +272,28 @@ is literally `IOCs`, and a strict ALL-CAPS pattern silently skips every one of
 them. (This was a real bug: all IOCs were coming from CSV/XLSX sidecars until it
 was fixed, costing 39 indicators.)
 
+**IOC headings are the exception: matched in any case** (parser v4, D-054).
+Reports since 2026-08 write them in mixed case, which the ALL-CAPS rule never
+saw. In the test deployment, 35 of 66 advisories with an IOC section came out
+with no indicators, 23 of them wrongly. `patterns.IOC_HEADING_LINE` accepts,
+alone on a line:
+
+| Seen in reports | Accepted |
+|---|---|
+| `IOCs`, `IOC`, `IOCS` | yes |
+| `Indicators of Compromise (IOCs):`, `Indicator of Compromise (IOC’s)` | yes |
+| `INDICATORS OF COMPROMISE (IOCs)`, `INDICATORS OF COMPROMISE (IOC)` | yes |
+| `Indicators of Compromise - Infrastructure:`, `… and Detection:` | yes |
+| `IOC Type`, `IOC’s Type` (a table's header row) | no |
+| `Indicators of compromise 68 (18 file hashes, …)` (a sentence: has digits) | no |
+
+Inside an IOC section, an ALL-CAPS type label (`SHA-256`, `URLS`,
+`IP ADDRESSES`, `HOSTNAMES`) stays part of the section instead of starting a
+new one (`patterns.IOC_SUBHEADING`). A mixed-case label such as
+`Affected Platforms:` or `Resolution:` ends it (`patterns.IOC_SECTION_END`);
+the rest becomes its own section, so it's still searched and scanned for
+CVEs, but never for indicators.
+
 **`ATTACK VECTOR` is deliberately *not* a threat-landscape signal.** Ordinary
 CVE advisories describe their attack vector too — `DOH-2026551`, a SharePoint
 RCE, has one — so scoring it misfiles plain vulnerability advisories. Only
@@ -344,7 +366,51 @@ about[.]blsouqs[.]com     Domain
 The line-oriented regex `^(\S{4,120}?)\s{2,}(TYPE)$` is more reliable here and
 should be the primary path, with table extraction as the cross-check.
 
-**3. Regex fallback** over the IOC section only, when neither above parses.
+**3. IOC tables** (parser v4, D-054). Any PDF table whose header names an
+indicator column (`Indicator`, `Indicator (defanged)`, `IOC`, `IP Address`,
+`Domain`, `URL`, `Hash`, `SHA-256`, `MD5`, `Hostname`, `Email`), or has both
+`Type` and `Value`, **in a document that has an IOC section**. Covers what
+the line form can't:
+
+| Layout | Example |
+|---|---|
+| Numbered, trailing columns | `# \| Indicator (defanged) \| Type \| Recommended action` (DOH-2026841) |
+| Type first | `Type \| Value \| Comment` → `SHA256 \| 58e7… \| APT28` (DOH-2026514) |
+| One column under a type label | `SHA-256` then one hash per row (DOH-2026861) |
+| Extra columns | `Indicator \| ASN \| Provider \| First Seen \| Role` (DOH-2026618) |
+
+pdfplumber pads rows with spacer columns and often puts a value one column
+away from its header, so every cell is read and kept only if it's
+indicator-shaped (below). A cell that is one value wrapped across lines is
+read joined: a hash over four lines, `skyriseuniteam[.]co` / `m`. Otherwise a
+line break is only joined after `[.]`, `.`, `-`, `/`, `_` or `@`, inside a
+URL, or between two hex runs that together make a hash, so
+`…/SignDrop;` / `hxxps://…` stay two URLs. The other cells of the row
+become the indicator's `context` (`Stage-1 gate (Wave 2)`, `Block
+(DNS/Proxy)`), and the type column its `type_raw`.
+`extraction_source = PDF_IOC_TABLE`.
+
+**4. The section's text** (`REGEX_FALLBACK`): bullets, bare lists, rows the
+above missed. Only lines that **start** with an indicator (after a bullet,
+row number or type label such as `SHA256`) count. `Outbound HTTPS from
+servers to slack.com` is a behaviour to look for, not an indicator. A text
+value that is a fragment of a table value (the first line of a wrapped
+domain) is dropped.
+
+All four are merged, deduplicated on `(type, value)`, first source wins.
+
+**Indicator shapes** (`extractors.classify_value`), checked after refanging:
+
+| Type | Rule |
+|---|---|
+| `MD5` / `SHA1` / `SHA256` | exactly 32 / 40 / 64 hex characters |
+| `IPV4` | four octets, optional `:port` (dropped) |
+| `URL` | `http(s)://host.tld…` |
+| `EMAIL` | `user@host.tld` |
+| `DOMAIN` | defanged (`x[.]y`) with a real TLD, **or** all-lowercase with a common TLD. Never a file extension: `osk.exe`, `nenc[.]exe`, `dynamicCli.log`, `ASP.NET` are not domains |
+
+Not handled: CIDR ranges, IPv6, and non-network indicators (package names,
+process names, file names, SSO accounts). These need a person to read them.
 
 **The type is given — do not infer it.** Observed vocabulary: `IP Address` (18),
 `Domain` (17), `URL` (13), `MD5` (12), `Email` (6), `SHA256` (6), `SHA-256` (5),
@@ -355,7 +421,7 @@ label rather than dropping the row.
 **Refang before matching, store both forms.** The regulator ships IOCs
 pre-defanged (`154[.]196[.]162[.]76`, `hxxps://`). A naive IPv4 regex found 45
 across the corpus; refanging first found **101**. Refanging must handle `[.]`,
-`(.)`, `{.}`, `[:]`, `hxxp`/`hXXp`, and punycode IDNs (`xn--90aguaqgfu[.]xn--p1ai`
+`(.)`, `{.}`, `[:]`, `[://]`, `hxxp`/`hXXp`, and punycode IDNs (`xn--90aguaqgfu[.]xn--p1ai`
 appears in the corpus and must survive the round trip).
 
 Volume is modest — 15/135 advisories have an IOC section, 84 labelled rows total.
@@ -418,7 +484,7 @@ Classify on **content signals, using the regulator field only as a prior**:
 |---|---|---|
 | `Type` ∈ {`Campaign`, `Malware`, `Phishing`} | Strong | `THREAT_LANDSCAPE` |
 | `ATTACK CHAIN OVERVIEW` / `CAMPAIGN OVERVIEW` / `ATTACK VECTOR` section present | **Strong** | `THREAT_LANDSCAPE` |
-| `IOCs` section or IOC sidecar present | Strong | `THREAT_LANDSCAPE` |
+| `IOCs` section or IOC sidecar present, **with at least one indicator** | Strong | `THREAT_LANDSCAPE` |
 | ≥1 CVE **and** an `AFFECTED PRODUCTS…` section | Strong | `CVE_ADVISORY` |
 | CVSS vector present | Moderate | `CVE_ADVISORY` |
 | Title matches `Security Updates?\s*[-–]` | Moderate | `SECURITY_BULLETIN` |
@@ -587,6 +653,16 @@ Since parser v3 a re-parse also:
 
 To refile advisories that landed under `UNKNOWN` before reference detection:
 `reparse --parser-version-below 3`.
+
+Since parser v4 (D-054) a re-parse also:
+
+- re-extracts IOCs with the headings, tables and shapes above;
+- keeps each IOC's analyst-set **remediation status** (matched on type and
+  value) instead of dropping it with the old rows;
+- reports an IOC change when the set differs, not only the count.
+
+To pick up IOCs missed before v4: `reparse --parser-version-below 4`
+(dry run first). It can also change an advisory's type. See D-054.
 
 
 ## 16. Zip imports (D-053)

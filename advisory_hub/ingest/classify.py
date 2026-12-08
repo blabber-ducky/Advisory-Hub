@@ -76,7 +76,10 @@ def classify(
     if campaign_headings:
         add(AdvisoryType.THREAT_LANDSCAPE, 3.0, f"section {'/'.join(campaign_headings)}")
 
-    if doc and any(s.is_ioc for s in doc.sections):
+    # Only an IOC section that lists indicators. Newer CVE advisories carry an
+    # "Indicators of Compromise" section that says none were published, or
+    # lists behaviours to look for; that is no evidence of a campaign (D-054).
+    if doc and ioc_count and any(s.is_ioc for s in doc.sections):
         add(AdvisoryType.THREAT_LANDSCAPE, 2.0, "IOC section present")
     if ioc_count >= 5:
         add(AdvisoryType.THREAT_LANDSCAPE, 1.5, f"{ioc_count} indicators")

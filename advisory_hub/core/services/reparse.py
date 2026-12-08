@@ -167,9 +167,15 @@ def _reparse_one(
     after_cves = set(parsed.cves)
     if before_cves != after_cves:
         diffs.append(f"cves: {len(before_cves)} → {len(after_cves)}")
-    before_iocs = len(advisory.iocs)
-    if before_iocs != len(parsed.iocs):
-        diffs.append(f"iocs: {before_iocs} → {len(parsed.iocs)}")
+    # Compared as sets, not counts: a fix can swap a wrong value for a right
+    # one and leave the count unchanged.
+    before_iocs = {(i.ioc_type, i.value) for i in advisory.iocs}
+    after_iocs = {i.key() for i in parsed.iocs}
+    if before_iocs != after_iocs:
+        diffs.append(
+            f"iocs: {len(before_iocs)} → {len(after_iocs)}"
+            f" (+{len(after_iocs - before_iocs)} -{len(before_iocs - after_iocs)})"
+        )
 
     if not diffs:
         return False
@@ -188,6 +194,14 @@ def _reparse_one(
         advisory.source_id = resolution.source.id
         advisory.source_method = resolution.method
 
+    # An analyst's per-IOC remediation status is not derived: carried over to
+    # the re-extracted row with the same type and value (D-054).
+    ioc_status = {
+        (i.ioc_type, i.value): i.remediation_status
+        for i in advisory.iocs
+        if i.remediation_status is not None
+    }
+
     # Replace derived children; analyst-owned rows are untouched. Flags the
     # parser didn't produce are kept: POSSIBLE_REISSUE comes from ingest-time
     # linking (its relation rows survive), and UNKNOWN_SENDER is reconciled
@@ -205,6 +219,10 @@ def _reparse_one(
     from .ingestion import _write_children  # local import avoids a cycle
 
     _write_children(db, advisory, parsed, blobs)
+    if ioc_status:
+        db.flush()
+        for row in db.scalars(select(AdvisoryIoc).where(AdvisoryIoc.advisory_id == advisory.id)):
+            row.remediation_status = ioc_status.get((row.ioc_type, row.value))
     for kind, detail in parsed.flags:
         if kind not in _KEPT_FLAGS:
             db.add(AdvisoryFlag(advisory_id=advisory.id, kind=kind, detail=detail))

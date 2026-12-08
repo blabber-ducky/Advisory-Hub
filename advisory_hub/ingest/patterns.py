@@ -86,7 +86,36 @@ SECTION_HEADING = re.compile(
 #: Five spellings observed; match the family rather than enumerate.
 AFFECTED_HEADING = re.compile(r"^AFFECTED\s+PRODUCTS?\b|^AFFECTED\s+VERSIONS?\b")
 IOC_HEADING = re.compile(
-    r"^(?:IOCS?|INDICATORS?(?:\s+OF\s+COMPROMISE)?|IOC\s+LIST)$", re.IGNORECASE
+    r"^(?:IOCS?|IOC[\u2019']S|INDICATORS?(?:\s+OF\s+COMPROMISES?)?|IOC\s+LIST)"
+    r"(?:\s*\([^)]{1,20}\))?(?:\s*(?:[-\u2013\u2014]|and)\s+[A-Za-z][A-Za-z ]{0,30})?$",
+    re.IGNORECASE,
+)
+#: An IOC heading in any case, alone on its line. Reports since 2026-08 write
+#: "Indicators of Compromise (IOCs):", "Indicator of Compromise (IOC's)",
+#: "Indicators of Compromise - Infrastructure:" — mixed case, so
+#: SECTION_HEADING (ALL-CAPS) never saw them and their IOCs were lost.
+#: No digits allowed: "Indicators of compromise 68 (18 file hashes, …)" is
+#: a sentence in a summary table, not a heading.
+IOC_HEADING_LINE = re.compile(
+    r"(?mi)^[ \t]*((?:indicators?\s+of\s+compromises?|iocs?|ioc[\u2019']s)"
+    r"(?:\s*\([^)\d\n]{1,20}\))?(?:\s*(?:[-\u2013\u2014]|and)\s+[a-z][a-z ]{0,30})?)"
+    r"[ \t]*:?[ \t]*$"
+)
+#: Type labels that head a run of indicators inside an IOC section ("SHA-256",
+#: "URLs"). ALL-CAPS, so SECTION_HEADING takes them for headings; they are
+#: folded back into the IOC section rather than starting a new one.
+IOC_SUBHEADING = re.compile(
+    r"^(?:SHA-?(?:1|256|512)|MD-?5|URLS?|DOMAINS?|IPS?|IPV[46]|IP\s+ADDRESS(?:ES)?|"
+    r"HASH(?:ES)?|FILE\s+HASH(?:ES)?|HOSTNAMES?|EMAILS?|NETWORK(?:\s+INDICATORS?)?|"
+    r"FILES?(?:\s+NAMES?)?)$",
+    re.IGNORECASE,
+)
+#: A mixed-case label that ends an IOC section ("Affected Platforms:"). Only
+#: looked for inside one: elsewhere these are ordinary prose.
+IOC_SECTION_END = re.compile(
+    r"(?mi)^[ \t]*((?:affected|resolution|recommendations?|mitigations?|remediation|"
+    r"workarounds?|references?|solutions?|fixed\s+versions?|patch(?:es)?|tactics|ttps?|mitre)"
+    r"\b[^\n:.]{0,50}):[ \t]*$"
 )
 REFERENCES_HEADING = re.compile(r"^REFERENCES?$")
 #: Structural threat-landscape signals — see D-017. ATTACK VECTOR is

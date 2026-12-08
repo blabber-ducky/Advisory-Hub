@@ -268,7 +268,7 @@ class AdvisoryIoc(Base, UUIDPrimaryKey, TimestampMixin):
     defanged_value: Mapped[str] = mapped_column(Text, nullable=False)
     context: Mapped[str | None] = mapped_column(Text, nullable=True)
     first_seen_page: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    #: PDF_TABLE, CSV_SIDECAR, XLSX_SIDECAR, REGEX_FALLBACK
+    #: PDF_TABLE, PDF_IOC_TABLE, CSV_SIDECAR, XLSX_SIDECAR, REGEX_FALLBACK
     extraction_source: Mapped[str | None] = mapped_column(String(32), nullable=True)
     #: `None` = "not manually overridden — follow the advisory's own
     #: status" (see `ADVISORY_STATUS_TO_IOC_STATUS`). A set value is an

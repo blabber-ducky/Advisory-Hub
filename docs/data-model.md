@@ -122,7 +122,9 @@ Threat-landscape indicators.
 | `ioc_type` | enum | `IPV4`, `IPV6`, `DOMAIN`, `URL`, `MD5`, `SHA1`, `SHA256`, `EMAIL`, `FILEPATH`, `REGISTRY_KEY` |
 | `value` | text | Refanged/canonical form |
 | `defanged_value` | text | **What the UI renders** |
-| `context` | text nullable | Surrounding sentence, for analyst judgement |
+| `context` | text nullable | Surrounding sentence, or the row's other cells for a table (`Stage-1 gate (Wave 2)`), for analyst judgement |
+| `ioc_type_raw` | text nullable | The report's own type label when it didn't map onto the enum |
+| `extraction_source` | varchar(32) | `PDF_TABLE` ("value Type" lines), `PDF_IOC_TABLE` (a PDF table, D-054), `CSV_SIDECAR`, `XLSX_SIDECAR`, `REGEX_FALLBACK` (indicator-shaped text in the IOC section) |
 | `first_seen_page` | int nullable | Where in the PDF |
 | `remediation_status` | enum nullable | `DUE`, `BLOCKED`, `IN_PROGRESS`, `RESOLVED` (`IocRemediationStatus`). `NULL` = "not manually overridden — follow the advisory's own status"; see `core.services.iocs.effective_status()` and D-034 |
 
@@ -131,7 +133,9 @@ Unique on `(advisory_id, ioc_type, value)`.
 **Effective remediation status** (the IOC tab's "Status" column, and the
 matching column on the advisory detail page) is never a second stored
 value — it's `remediation_status` if set, otherwise derived on read from
-the parent advisory's own `AdvisoryStatus` via a fixed mapping:
+the parent advisory's own `AdvisoryStatus` via a fixed mapping.
+A re-parse replaces the IOC rows but carries `remediation_status` over to
+the new row with the same type and value (D-054):
 
 | `AdvisoryStatus` | Effective `IocRemediationStatus` |
 |---|---|

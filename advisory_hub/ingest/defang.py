@@ -13,6 +13,8 @@ import re
 # Bracketed/parenthesised/braced dot, with optional surrounding whitespace.
 _DOT = re.compile(r"[\[\(\{]\s*(?:\.|dot)\s*[\]\)\}]", re.IGNORECASE)
 _COLON = re.compile(r"[\[\(\{]\s*:\s*[\]\)\}]")
+# "hxxps[://]host" — the whole separator bracketed (DOH-2026861).
+_SEPARATOR = re.compile(r"[\[\(\{]\s*:\s*//\s*[\]\)\}]")
 _AT = re.compile(r"[\[\(\{]\s*(?:@|at)\s*[\]\)\}]", re.IGNORECASE)
 _SCHEME = re.compile(r"\bh(?:xx|XX|\*\*)p(s?)\b")
 # "http[s]://" and "http[://]" styles.
@@ -32,6 +34,7 @@ def refang(text: str) -> str:
     if not text:
         return text
     out = _DOT.sub(".", text)
+    out = _SEPARATOR.sub("://", out)
     out = _COLON.sub(":", out)
     out = _AT.sub("@", out)
     return _SCHEME.sub(r"http\1", out)

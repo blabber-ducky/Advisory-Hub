@@ -1481,6 +1481,44 @@ an RQ job (above).
 
 **Not done**: cancelling a running import; a REST endpoint; nested zips.
 
+## D-054 — IOCs read by shape from IOC sections and tables, any heading case
+
+**Date**: 2026-12-08. **Reported**: DOH-2026861 and DOH-2026841 list
+indicators, none were extracted. Measured across the test deployment's
+376 advisories: 35 of 66 with an IOC section had no IOCs, 23 of them wrongly
+(the rest say "no IOCs published" or list behaviours only).
+
+| Decision | Why |
+|---|---|
+| IOC headings matched in any case, with `(IOCs)`, `- Infrastructure` style suffixes | The template changed to mixed case. Other headings stay ALL-CAPS: the reason for case-sensitivity (sentence fragments) doesn't apply to a line that is only "Indicators of Compromise" |
+| Values recognised by **shape** (hash length, IPv4, URL, email, domain), not by a type column | The layouts vary per report (numbered, type-first, one column per type, extra columns). The shape is the one thing they share. A type label is kept as `type_raw` but never needed |
+| Only inside an IOC section, and tables only in a document that has one | Keeps D-016: a document-wide scan finds REFERENCES citations, hunting-query examples and product names |
+| A text line or cell must **start** with an indicator | Separates indicator lists from behaviour descriptions ("Outbound HTTPS … to slack.com") that the same sections contain |
+| Domains: defanged + real TLD, or lowercase + common TLD; file extensions never | `ASP.NET`, `osk.exe`, `nenc[.]exe` sit in IOC sections as context; `nenc2l[.]cp` is a wrapped `.cpp` |
+| The "IOC section present" classification signal needs ≥1 indicator | Newer CVE advisories have an IOC section that says none were published. An empty section is no evidence of a campaign |
+| Re-parse keeps an IOC's analyst-set remediation status | It's analyst data, not derived; replacing the rows silently dropped it |
+
+**Measured** on the test deployment's archive (376 advisories, before → after):
+591 → 928 IOCs; 34 → 57 advisories with IOCs; all 23 fixed. Where a report
+states its own count, it matches: DOH-2026861 "68 (18 file hashes, 22
+hostnames, 24 domains, 4 URLs)" → 68; DOH-2026841 "18 indicators (9 domains
+and 9 IP addresses)" → 9 + 9; DOH-2026853 "43 IP addresses and 5 domains"
+→ 43 + 5. Nine values were dropped, all old mistakes: `forum.com` was a
+fragment of `city-forum.com`; an "MD5" was part of a URL path; domains
+that are halves of sender addresses are now the email addresses.
+
+**Type changes** this causes (reparse): 10 advisories move to
+`THREAT_LANDSCAPE`, all with real indicators. Some are campaign reports
+(DOH-2026853, 2026812); others are CVE advisories that ship exploitation
+IOCs (DOH-2026802, 2026873, 2026874). DOH-2026847 ("No IOCS published")
+moves from `THREAT_LANDSCAPE` to `OTHER`. Whether exploitation IOCs should
+outweigh a CVE is a weighting question left open.
+
+**Considered and rejected**: reading values by column index (pdfplumber
+misaligns them); accepting any token in an IOC section (prose is full of
+file names and product names); a full public-suffix list (a new dependency
+for a check a short TLD list covers).
+
 ---
 
 ## Open decisions

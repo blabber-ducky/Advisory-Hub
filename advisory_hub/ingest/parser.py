@@ -34,8 +34,9 @@ from .extractors import (
     Ttp,
     extract_cves,
     extract_cvss,
-    extract_iocs_by_regex,
+    extract_iocs_by_shape,
     extract_iocs_from_section,
+    extract_iocs_from_tables,
     extract_products_from_prose,
     extract_products_from_table,
     extract_reference_urls,
@@ -54,7 +55,7 @@ from .version_range import parse_version_range
 #: fixed_version — see ingest/version_range.py and D-032.
 #: 3: forwarded subjects ("FW: [EXTERNAL] Security Advisory …") keep their
 #: reference and title; a reference anywhere in the subject is found — D-047.
-PARSER_VERSION = "3"
+PARSER_VERSION = "4"
 
 
 @dataclass(slots=True)
@@ -163,13 +164,24 @@ def parse_advisory(message: ParsedMessage, *, extract_pdfs: bool = True) -> Pars
             if r.attachment is att:
                 r.ioc_count = len(iocs)
 
-    if doc:
-        for section in (s for s in doc.sections if s.is_ioc):
-            found = extract_iocs_from_section(section.body) or extract_iocs_by_regex(section.body)
-            for ioc in found:
-                if ioc.key() not in seen_iocs:
-                    seen_iocs.add(ioc.key())
-                    iocs.append(ioc)
+    ioc_sections = [s for s in doc.sections if s.is_ioc] if doc else []
+    if ioc_sections:
+        # Typed "value Type" rows first (the original template), then IOC
+        # tables, then anything indicator-shaped left in the section text.
+        # Tables are only read when the document has an IOC section (D-054).
+        found = [ioc for s in ioc_sections for ioc in extract_iocs_from_section(s.body)]
+        found += extract_iocs_from_tables(pdf_tables)
+        shaped = [ioc for s in ioc_sections for ioc in extract_iocs_by_shape(s.body)]
+        # A value wrapped across lines leaves a truncated fragment in the text
+        # ("faiscacultural.org" of "faiscacultural.org.br"); the table has it whole.
+        whole = [ioc.value for ioc in found]
+        found += [
+            ioc for ioc in shaped if not any(ioc.value != w and ioc.value in w for w in whole)
+        ]
+        for ioc in found:
+            if ioc.key() not in seen_iocs:
+                seen_iocs.add(ioc.key())
+                iocs.append(ioc)
 
     # ─── Products, TTPs, references ─────────────────────────────────────────
     products: list[ProductClaim] = []
