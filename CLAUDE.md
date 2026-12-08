@@ -131,6 +131,28 @@ data/                        # all persistent data, ./data/<volume> (git- and do
 
 Newest first. Update this when work lands.
 
+### 2026-12-08 — Bug fix: ingests failed with "cannot contain NUL (0x00) bytes"
+- **Reported**: many ingests failed with `PERSIST: DataError … PostgreSQL
+  text fields cannot contain NUL (0x00) bytes`. In the test deployment,
+  69 of one real zip import (327 ingested).
+- **Cause**, found on those 69 real files in place: every one is an
+  Outlook `.msg` whose body ends with a C-style NUL terminator
+  (`…transmitted by this email.\r\n\x00`). `_parse_msg` passed `msg.body`
+  through as-is into `body_text` and the parsed fields. The earlier
+  135-email corpus didn't have it. Same gap in the `.eml` path, PDF text
+  and tables (extractors emit NUL for unmapped glyphs), and sidecar cells.
+- **Fix**: `patterns.strip_nul()`, applied where untrusted text enters:
+  `.msg`/`.eml` headers, body and attachment names (via `_text()` and
+  `normalise_whitespace`), PDF text and tables, sidecar cells. No
+  `PARSER_VERSION` bump: output only changes for messages containing
+  NUL, which could never have been stored.
+- **Verified**: 5 new tests (`tests/test_nul_bytes.py`, all failing first,
+  the pipeline one with the exact reported error); 919 passing, ruff/mypy
+  clean. Deployed to the test deployment; all 69 files re-parsed with no
+  NUL, then re-queued from `failed/` → 59 ingested, 10 recognised
+  duplicates, 0 failed (327 → 386 advisories). New runbook: re-ingesting
+  `failed/` (operations.md §5). `mv` fails across those mounts.
+
 ### 2026-12-08 — Zip imports: a .zip of emails, up to 1 GB (D-053)
 - **On request.** The tracker's **Upload email** picker now also takes a
   `.zip` of `.eml`/`.msg` files; CLI `import-zip PATH [--now]` queues

@@ -157,6 +157,14 @@ VERSION_RANGE = re.compile(
 ARABIC = re.compile(r"[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]")
 
 
+def strip_nul(text: str) -> str:
+    """Remove NUL (0x00) characters. PostgreSQL refuses them in text columns,
+    so one anywhere fails the whole ingest. Outlook .msg bodies end with a
+    C-style NUL terminator; PDF extractors emit NUL for unmapped glyphs.
+    Never meaningful text."""
+    return text.replace("\x00", "")
+
+
 def normalise_whitespace(text: str) -> str:
-    """Collapse NBSP/ZWSP that HTML-derived bodies are full of."""
-    return text.replace("\u00a0", " ").replace("\u200b", "").replace("\ufeff", "")
+    """Collapse NBSP/ZWSP that HTML-derived bodies are full of, and drop NULs."""
+    return strip_nul(text).replace("\u00a0", " ").replace("\u200b", "").replace("\ufeff", "")

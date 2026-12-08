@@ -16,10 +16,12 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from ..config import settings
 from ..core.models.enums import ExtractionMethod
 from ..logging import get_logger
+from .patterns import strip_nul
 
 log = get_logger(__name__)
 
@@ -126,7 +128,9 @@ def _run_worker(path: Path, max_bytes: int, max_pages: int, timeout_seconds: int
             ExtractionMethod.FAILED, error=str(payload.get("error", "UNKNOWN"))[:500]
         )
 
-    text = payload.get("text", "") or ""
+    # Extractors emit NUL for glyphs they can't map; PostgreSQL refuses it.
+    text = strip_nul(payload.get("text", "") or "")
+    tables = _strip_nul_cells(payload.get("tables", []))
     if len(text.strip()) < MIN_TEXT_CHARS:
         # Not expected: the corpus is 100% text-layer. OCR is not built (D-015).
         return PdfExtraction(
@@ -139,7 +143,7 @@ def _run_worker(path: Path, max_bytes: int, max_pages: int, timeout_seconds: int
     return PdfExtraction(
         method=ExtractionMethod.TEXT_LAYER,
         text=text,
-        tables=payload.get("tables", []),
+        tables=tables,
         page_count=payload.get("page_count"),
         truncated=bool(payload.get("truncated")),
     )
@@ -159,3 +163,12 @@ class _Ignore:
 
     def __exit__(self, *exc: object) -> bool:
         return True
+
+
+def _strip_nul_cells(value: Any) -> Any:
+    """`strip_nul` through the extractor's nested table lists."""
+    if isinstance(value, str):
+        return strip_nul(value)
+    if isinstance(value, list):
+        return [_strip_nul_cells(v) for v in value]
+    return value

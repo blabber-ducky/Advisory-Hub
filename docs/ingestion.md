@@ -531,6 +531,7 @@ where the regulator got this, and it is a useful enrichment-routing hint later.
 | Unknown sender | `UNKNOWN` source, flagged — a security signal, not just data quality |
 | Duplicate hash | Skipped, original archived |
 | Probable re-issue | Ingested separately, linked, banner shown |
+| NUL (0x00) in any text | Removed where text enters the parser (`patterns.strip_nul`): `.msg`/`.eml` body, subject, sender, recipients, Message-ID, attachment names; PDF text and tables; sidecar cells. PostgreSQL refuses NUL in `text`, so one left in would fail the whole advisory with `PERSIST: DataError … cannot contain NUL (0x00) bytes`. Outlook `.msg` bodies end with a C-style NUL terminator; 69 of one real export failed this way before 2026-12-08 |
 
 ---
 

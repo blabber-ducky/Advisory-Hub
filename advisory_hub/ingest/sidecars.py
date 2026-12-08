@@ -17,6 +17,7 @@ import zipfile
 from defusedxml.ElementTree import fromstring as _xml_fromstring
 
 from .extractors import Ioc, make_ioc
+from .patterns import strip_nul
 
 _NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 
@@ -85,6 +86,8 @@ def _read_xlsx(data: bytes) -> list[list[str]]:
 def _from_rows(rows: list[list[str]], *, source: str) -> list[Ioc]:
     if not rows:
         return []
+    # A cell with a NUL would fail the whole advisory's ingest (PostgreSQL).
+    rows = [[strip_nul(cell) for cell in row] for row in rows]
 
     header_idx = _find_header(rows)
     if header_idx is None:

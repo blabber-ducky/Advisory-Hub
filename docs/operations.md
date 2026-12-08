@@ -330,6 +330,32 @@ ready. Nothing deletes them automatically.
 5. If it was ingested before, dedupe skipped it by design — search by
    `Message-ID` to find the existing advisory.
 
+### Re-ingest what's in `failed/` (after a fix)
+
+Once the cause is fixed and deployed, put the files back into the inbox
+and the poller ingests them again. Anything already ingested is
+recognised as a duplicate, so re-queueing everything is safe. Don't
+`mv`: `failed/` and `inbox/` are separate mounts (the rename fails with
+"Invalid cross-device link"), and a plain copy could be picked up
+half-written. Use the app's own atomic deposit:
+
+```bash
+docker compose exec -T worker python - <<'PY'
+from pathlib import Path
+from advisory_hub.ingest.watcher import Inbox
+failed, inbox = Path("/data/failed"), Inbox(worker_id="requeue")
+for p in sorted(failed.iterdir()):
+    if p.is_file() and p.suffix.lower() in {".msg", ".eml"}:
+        inbox.deposit(p.name, p.read_bytes())   # .tmp + rename into the inbox
+        p.unlink()
+        (failed / (p.name + ".error.json")).unlink(missing_ok=True)
+inbox.processing.rmdir()
+PY
+```
+
+Read a few `.error.json` sidecars first. If the error isn't fixed, the
+files just land back in `failed/`.
+
 ### A zip import is stuck or stopped
 
 | Panel shows | Do |

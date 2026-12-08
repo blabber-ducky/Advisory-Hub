@@ -140,16 +140,16 @@ def _parse_msg(path: Path, raw: bytes) -> ParsedMessage:
     try:
         attachments, discarded = _collect_msg_attachments(msg)
         body = patterns.normalise_whitespace(msg.body or "")
-        sender = (msg.sender or "").strip() or None
+        sender = _text(msg.sender) or None
         return ParsedMessage(
             raw_bytes=raw,
             dedupe_hash=hashlib.sha256(raw).hexdigest(),
-            subject=(msg.subject or "").strip(),
+            subject=_text(msg.subject),
             sender=sender,
             sender_email=_extract_address(sender),
-            recipients=(msg.to or "").strip() or None,
+            recipients=_text(msg.to) or None,
             sent_at=_coerce_datetime(msg.date),
-            message_id=(msg.messageId or "").strip() or None,
+            message_id=_text(msg.messageId) or None,
             body_text=body,
             attachments=attachments,
             fields=parse_body_fields(body),
@@ -164,9 +164,7 @@ def _collect_msg_attachments(msg: Any) -> tuple[list[Attachment], int]:
     kept: list[Attachment] = []
     discarded = 0
     for att in msg.attachments:
-        name = (
-            getattr(att, "longFilename", None) or getattr(att, "shortFilename", None) or ""
-        ).strip()
+        name = _text(getattr(att, "longFilename", None) or getattr(att, "shortFilename", None))
         if not name or Path(name).suffix.lower() not in KEEP_EXTENSIONS:
             discarded += 1
             continue
@@ -199,7 +197,7 @@ def _parse_eml(raw: bytes) -> ParsedMessage:
     attachments: list[Attachment] = []
     discarded = 0
     for part in msg.iter_attachments():
-        name = part.get_filename()
+        name = _text(part.get_filename())
         if not name or Path(name).suffix.lower() not in KEEP_EXTENSIONS:
             discarded += 1
             continue
@@ -211,22 +209,29 @@ def _parse_eml(raw: bytes) -> ParsedMessage:
             Attachment(filename=Path(name).name, data=payload, content_type=part.get_content_type())
         )
 
-    sender = (msg.get("From") or "").strip() or None
+    sender = _text(msg.get("From")) or None
     body = patterns.normalise_whitespace(body)
     return ParsedMessage(
         raw_bytes=raw,
         dedupe_hash=hashlib.sha256(raw).hexdigest(),
-        subject=(msg.get("Subject") or "").strip(),
+        subject=_text(msg.get("Subject")),
         sender=sender,
         sender_email=_extract_address(sender),
-        recipients=(msg.get("To") or "").strip() or None,
+        recipients=_text(msg.get("To")) or None,
         sent_at=_parse_header_date(msg.get("Date")),
-        message_id=(msg.get("Message-ID") or "").strip() or None,
+        message_id=_text(msg.get("Message-ID")) or None,
         body_text=body,
         attachments=attachments,
         fields=parse_body_fields(body),
         discarded_attachments=discarded,
     )
+
+
+def _text(value: object) -> str:
+    """A header or property as clean text: stripped, without NULs (see
+    `patterns.strip_nul`). Outlook properties are C strings and can carry
+    their terminator."""
+    return patterns.strip_nul(str(value or "")).strip()
 
 
 def _html_to_text(html: str) -> str:
